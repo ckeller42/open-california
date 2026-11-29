@@ -34,7 +34,8 @@
  * `thermostat`, one at a time (the next from the previous one's done callback); the batch stops at
  * the first result that is not OK, and that result goes into the next step's `cmd_*` input. The
  * request is a one-shot: one step sees it. The feature switch is the kv key CALI_THERMO_ON_KEY
- * (missing = off); the mode is never stored (OFF after boot).
+ * (missing = off). The mode itself is not stored (OFF after boot); CALI_THERMO_AUTO_KEY stores only whether
+ * AUTO is on, so that a boot takes a heating heater over again (`AUTO_RESUMED`).
  *
  * @verbatim embed:rst:leading-asterisk
  * .. req:: The satellite runs the cabin thermostat on its own link
@@ -48,16 +49,21 @@
  *    the stored 1702 frame's age and the configured thermometers' readings by alias; send its
  *    commands through the control sequencer one at a time, stopping at the first result that is not
  *    OK and handing that result to the next step; ship with the feature off (kv ``th_on``, missing =
- *    off) and never store the mode. While the mode is not OFF (also ``WAITING``) it holds the session: no power-save
+ *    off) and store only whether AUTO is on (kv ``th_auto``: set while the mode is ``AUTO``, ``DEGRADED`` or
+ *    ``WAITING``, cleared at every other mode, written on a change only). After a boot with ``th_auto`` set
+ *    and the feature on, it shall wake and hold the link and step on each new 1702 frame until the step has
+ *    taken the heater over (``AUTO_RESUMED``) or dropped the resume, and drop it after
+ *    ``CALI_THERMO_RESUME_WAIT_MS`` (10 min); it never starts an off heater. While the mode is not OFF (also ``WAITING``) it holds the session: no power-save
  *    rest, no idle demotion, and 1702 re-read every ``CALI_SESSION_HEATER_REREAD_MS``. It logs one
  *    ``thermo`` record per step and one ``evt`` ``thermo`` record per mode change and command result,
- *    only while the feature is on or a mode is active.
+ *    only while the feature is on or a mode is active, and one ``evt`` ``thermo`` ``resume`` record when a resume
+ *    ends (taken over, dropped or timed out).
  * @endverbatim
  *
  * **API** (thermostat_run.c, served by web.c): ``GET /api/thermostat`` reads the configuration and the
  * status, ``POST /api/thermostat`` changes it through cali_thermo_apply(). The switch, an AUTO request
  * and the settings need ``confirm``; every value is range-checked before anything changes; the
- * configuration is stored whole in kv ``th_cfg``; the mode is never stored.
+ * configuration is stored whole in kv ``th_cfg``; the mode is not stored.
  *
  * @verbatim embed:rst:leading-asterisk
  * .. req:: The satellite serves the cabin thermostat's settings and switch
@@ -76,11 +82,11 @@
  *    request of the same body. The switch, an AUTO request and ``cfg`` shall be
  *    refused without ``confirm: true``; a value outside its range (target 500..3000 in steps of 50,
  *    run time 10..120 min, ``min_level`` 1..10, ``batt_min_dv`` 100..150, periods and times above
- *    0, gains not below 0) shall be refused before anything changes; a ``rev`` other than the current
+ *    0, gains and ``band_lo`` not below 0, ``cool_rate`` above 0) shall be refused before anything changes; a ``rev`` other than the current
  *    one shall be refused, except for a body that is only ``mode`` ``OFF`` (a stop is never blocked);
  *    every accepted POST shall count ``rev``. The settings, the target, the
- *    aliases, ``outside_on`` and ``night`` shall persist in kv ``th_cfg`` (a version-1 record of an
- *    older firmware loads with the new members at their defaults), the switch in ``th_on``, the mode
+ *    aliases, ``outside_on`` and ``night`` shall persist in kv ``th_cfg`` (a version-1, version-2 or
+ *    version-3 record of an older firmware loads with the new members at their defaults), the switch in ``th_on``, the mode
  *    never. ``/api/state`` shall carry ``device.thermostat`` (``mode``, ``target``, ``t_ref``,
  *    ``level``, ``reason``) only while a reference thermometer is selected.
  * @endverbatim
@@ -128,6 +134,9 @@ typedef struct {
     int32_t runtime_min;      /**< Run time sent with a start from OFF, min. */
     int32_t night_wait_ms;    /**< Night start: longest wait for Dauerbetrieb at the panel, ms. */
     int32_t night_confirm_ms; /**< Night start: Dauerbetrieb counts after it held this long, ms. */
+    int32_t band_lo;          /**< Below the target minus this the level never falls, centi-degrees C. */
+    int32_t cool_rate;        /**< Smoothed fall below the target that sets level 10, centi-degrees C per minute. */
+    int32_t kick_ms;          /**< How long that level 10 holds before the demand acts again, ms. */
 } cali_thermo_cfg_t;
 
 /** @brief Initializer with the default settings (equal to Python `THERMO_DEFAULTS`). */
@@ -137,7 +146,7 @@ typedef struct {
         .min_dwell_ms = 300000, .band_hi = 200, .hot_hold_ms = 900000, .overheat = 400,             \
         .min_level = 1, .stale_after_ms = 600000, .heater_stale_ms = 180000, .batt_min_dv = 119,    \
         .batt_hold_ms = 300000, .verify_ms = 10000, .runtime_min = 120, .night_wait_ms = 300000,   \
-        .night_confirm_ms = 30000                                                                   \
+        .night_confirm_ms = 30000, .band_lo = 30, .cool_rate = 5, .kick_ms = 300000               \
     }
 
 /** @brief Heater states (Python `HEATER_STATES`, same order). */
@@ -227,6 +236,8 @@ typedef struct {
     int32_t u_out;           /**< Last feed-forward, milli-level; CALI_THERMO_NONE while no outside reading is used. */
     int32_t t_prev;          /**< The previous step's reference, centi-degrees C; CALI_THERMO_NONE: no rate yet. */
     int32_t rate;            /**< Smoothed reference rise, centi-degrees C per minute. */
+    int64_t kick_since_ms;   /**< Start of the running level-10 kick (COOLING_MAX), or CALI_THERMO_NONE_MS. */
+    int32_t kick_from;       /**< The level before that kick, or CALI_THERMO_NONE. */
 } cali_thermo_ctl_t;
 
 /** @brief The demand acts on the reference this many minutes ahead (Python `LEAD_MIN`). */
@@ -250,7 +261,7 @@ typedef struct {
     const char *why;    /**< A stop's cause ("USER_OFF", "DISABLED", "OVERHEAT", "TARGET_EXCEEDED_AT_MIN_LEVEL", "BATTERY_LOW"), else NULL. */
 } cali_thermo_pending_t;
 
-/** @brief The session state (Python `initial_state()`); never persisted. */
+/** @brief The session state (Python `initial_state()`); never persisted (the runner stores only whether AUTO is on). */
 typedef struct {
     int mode;                           /**< enum cali_thermo_mode_e. */
     int active;                         /**< 0 = the reference sensor, 1 = the backup. */
@@ -267,6 +278,7 @@ typedef struct {
     int night;                          /**< The night setting of this run (cleared at mode OFF). */
     int64_t wait_until_ms;              /**< End of the night wait, or CALI_THERMO_NONE_MS (only in WAITING). */
     int64_t cont_since_ms;              /**< Start of the Dauerbetrieb seen in WAITING, or CALI_THERMO_NONE_MS. */
+    int resume;                         /**< AUTO was on before the boot: take a heating heater over again (Python `resume`). */
 } cali_thermo_state_t;
 
 /** @brief One command: `what` with an int value (a level, a run time, or 1 = on, 0 = off). */
@@ -370,6 +382,11 @@ void cali_thermo_step(const cali_thermo_in_t *in, const cali_thermo_cfg_t *cfg, 
 
 /** @brief kv key of the feature switch: 1 byte, 0 off, 1 on, missing = off. */
 #define CALI_THERMO_ON_KEY "th_on"
+/** @brief kv key "AUTO is on": 1 byte, 1 while the mode is AUTO, DEGRADED or WAITING (or a resume waits), else 0;
+ * missing = 0. A boot with it set takes a heating heater over again (`cali_thermo_state_t.resume`). */
+#define CALI_THERMO_AUTO_KEY "th_auto"
+/** Longest wait of a resume after the boot for the link, a fresh 1702 read and the entry checks, ms; then AUTO stays off. */
+#define CALI_THERMO_RESUME_WAIT_MS 600000u
 /** @brief Default target, centi-degrees C. */
 #define CALI_THERMO_TARGET_DEFAULT 2000
 
@@ -457,7 +474,7 @@ void cali_thermo_state_json(cali_json_t *j);
 /** @brief kv key of the stored configuration (settings, target, aliases, outside_on). */
 #define CALI_THERMO_CFG_KEY "th_cfg"
 /** @brief Number of settings in cali_thermo_cfg_t (the keys of the `cfg` object). */
-#define CALI_THERMO_CFG_N 19
+#define CALI_THERMO_CFG_N 22
 /** @brief Lowest target, centi-degrees C. */
 #define CALI_THERMO_TARGET_MIN 500
 /** @brief Highest target, centi-degrees C. */

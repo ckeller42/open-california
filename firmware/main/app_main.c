@@ -80,6 +80,10 @@
 #include "esp_system.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#if CONFIG_CALI_QEMU_ETH
+#include "esp_eth.h"
+#include "esp_eth_mac_openeth.h"
+#endif
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -109,6 +113,7 @@
 #endif
 #include "cali_energy.h"
 #include "cali_lora.h"
+#include "cali_lora_aead.h"
 #include "cali_net_esp.h"
 #include "cali_ota.h"
 #include "cali_ota_esp.h"
@@ -359,6 +364,9 @@ static void do_work(void) {
             cali_wifi_run_tick(now);
             cali_captive_dns_poll();
             cali_web_poll(now);
+#if CONFIG_CALI_DISPLAY   /* ruling R24: only with the cali_hub port (QEMU: no client, no key, no buffers) */
+            cali_hub_tick(now);   /* the remote hub (hub_run.c): requests in, state + answers out, after the web */
+#endif
         }
 #if CONFIG_CALI_DISPLAY
         cali_display_tick(now);   /* repaints at most every DISPLAY_REFRESH_MS; never blocks on BLE */
@@ -388,7 +396,7 @@ static void do_work(void) {
         if (!kvprobe_line(line))
 #endif
 #if CONFIG_CALI_DISPLAY
-            if (!cali_display_shot_line(line))
+            if (!cali_display_shot_line(line) && !cali_display_touch_line(line) && !cali_i2c_dump_line(line))
 #endif
                 if (!cali_ota_esp_console_line(line))
                     cali_console_line(line);
@@ -515,6 +523,36 @@ static void console_init(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 }
 
+#if CONFIG_CALI_QEMU_ETH
+/* The QEMU tier's OTA network (Kconfig CALI_QEMU_ETH): QEMU's OpenCores Ethernet MAC with DHCP from its user
+ * network. The OTA task is the only user. */
+static void qemu_eth_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg, (void)base, (void)id;
+    const ip_event_got_ip_t *e = data;
+    cali_log("eth: up " IPSTR, IP2STR(&e->ip_info.ip));
+}
+
+static int qemu_eth_start(void) {
+    esp_netif_config_t ncfg = ESP_NETIF_DEFAULT_ETH();
+    esp_netif_t *netif = esp_netif_new(&ncfg);
+    eth_mac_config_t mcfg = ETH_MAC_DEFAULT_CONFIG();
+    eth_phy_config_t pcfg = ETH_PHY_DEFAULT_CONFIG();
+    pcfg.autonego_timeout_ms = 100;
+    esp_eth_mac_t *mac = esp_eth_mac_new_openeth(&mcfg);
+    esp_eth_phy_t *phy = esp_eth_phy_new_generic(&pcfg);
+    esp_eth_config_t ecfg = ETH_DEFAULT_CONFIG(mac, phy);
+    esp_eth_handle_t eth = NULL;
+    if (!netif || !mac || !phy || esp_eth_driver_install(&ecfg, &eth) != ESP_OK ||
+        esp_netif_attach(netif, esp_eth_new_netif_glue(eth)) != ESP_OK ||
+        esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, qemu_eth_got_ip, NULL) != ESP_OK ||
+        esp_eth_start(eth) != ESP_OK) {
+        cali_log("eth: unavailable");
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 /* The network side, before the owner task starts (like cali_console_init). t: the BLE transport the
  * console runs on (the page's pairing address). */
 static void wifi_init(const cali_transport_t *t) {
@@ -531,6 +569,9 @@ static void wifi_init(const cali_transport_t *t) {
     if (e != ESP_OK || id_rc < 0 || cali_net_esp_init(ap_ssid, ap_psk) != 0) {
         cali_log("wifi: driver unavailable");   /* exact text: test_qemu_boot.py */
         memset(ap_psk, 0, sizeof ap_psk);
+#if CONFIG_CALI_QEMU_ETH
+        if (e == ESP_OK && qemu_eth_start() == 0) cali_ota_esp_start();   /* test_qemu_ota.py */
+#endif
         return;
     }
     memset(ap_psk, 0, sizeof ap_psk);
@@ -649,6 +690,9 @@ void app_main(void) {
      * may be marked here; a state that was not pending — or could not be read — is never marked, so a
      * later successful read cannot confirm an image past the 60 s/web/BLE checks. */
     s_ota_confirmed = cali_ota_esp_verify_begin() != 1;
+    /* the one place the AES-GCM functions are wired: the hub frames and the LoRa FPort-20 commands */
+    cali_hub_set_aead(cali_aead_seal_psa, cali_aead_open_psa);
+    cali_lora_cmd_set_open(cali_aead_open_psa);
     wifi_init(ble);
 #if CONFIG_CALI_DISPLAY
     if (cali_display_init(ble) == 0) cali_sdcard_esp_start();   /* -1: no screen (and no SD); BLE/WiFi carry on */
