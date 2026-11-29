@@ -151,6 +151,45 @@ O->>P: Done
 | **Home** | *Add to Home Screen* (see below), and a check whether `calictl-esp.local` opens on your phone. If not, the step suggests a fixed address (a DHCP reservation in your router). It names the icons: this page's icon is called **OC Van** (the satellite's settings, works in the van's WiFi); with the hub set up, **OC Remote** from the step before is for control from anywhere. |
 | **Done** | A checklist, with a *Remote hub* row. A row you skipped says *not set up* and links to *Satellite settings* (the *Remote hub* row: back to *Remote access*). |
 
+`````{spec} The setup wizard's steps in the web UI
+:id: S_UI_SETUP_WIZARD_STATES
+:links: R_FW_WIFI_PROVISION, R_FW_PAIRING_WIZARD, R_FW_SENSORS, R_FW_REMOTE_HUB
+
+```mermaid
+stateDiagram-v2
+  [*] --> welcome
+  welcome --> wifi : Next
+  wifi --> pair : the join ends in station mode, the phone opens the station address
+  pair --> victron : Next once paired, or Skip
+  victron --> sensors : No (skipped), or Next after adding
+  sensors --> remote : Next or Skip
+  remote --> home : Next or Skip
+  home --> done : Next
+  done --> [*] : Done, POST /api/setup done, then Open the app
+  note right of welcome
+    over the hotspot only welcome and wifi exist
+    in station mode a step before pair (or victron once paired) is moved on to it
+  end note
+```
+`````
+
+Source: `calictl/webui/app.js: SETUP_STEPS`, `setupStep()`, `buildSetup()`, `setupFinish()`,
+`setupLeft()`. The step is in the URL (`#setup/<step>`); ‹ goes one step back.
+
+| Step | Action | Next | Side effects |
+|---|---|---|---|
+| any (hotspot) | any address | `welcome` or `wifi` | nothing after WiFi works without the home WiFi |
+| `wifi` | Connect | (the WiFi join above) | `POST /api/wifi`; the station address `#setup` link, or the second QR on the screen |
+| `pair` | Pair now | `pair` | the pairing card's flow (`POST /api/pairing`) |
+| `pair` | Skip | `victron` | `skipped` in the checklist |
+| `victron` | Yes | `victron` | the sensor switch on (`POST /api/experimental`), the Victron box |
+| `remote` | Save in the Hub form | `remote` | `POST /api/hub` |
+| `done` | Done | `done` | `POST /api/setup {"done":true}` once, then Open the app |
+| any after `wifi` | Home, or Satellite settings › | left | `POST /api/setup {"done":true}` (station mode); the menu offers Continue setup |
+
+Invariants: the server's `setup.pending` ends only by `POST /api/setup`; the wizard never shows a
+step before the first unfinished one in station mode.
+
 ## Pair the satellite with your camper unit
 
 The satellite pairs from its own page with the same wizard the Pi uses (step by step, with the
