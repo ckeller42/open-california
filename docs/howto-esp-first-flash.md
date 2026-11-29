@@ -32,6 +32,9 @@ for this step.
 ## 2. Flash it
 
 Plug the CoreS3 into the computer with the USB-C cable. Then use **one** of these two ways.
+Both ways write the full image. It also writes the partition table with the `log` partition, where
+the satellite keeps its log while no SD card is fitted (the {term}`flash log`; an update over WiFi
+cannot add it).
 
 ### In the browser (Chrome or Edge)
 
