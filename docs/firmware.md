@@ -2244,6 +2244,41 @@ KEY_POWER, systemd-logind powers off, the Pi halts, and GPIO3 still wakes it.
 - **Log:** `pi-halt[timer|battery|manual]: GPIO8 low <ms> ms`, at boot `pi-halt: after <n> min parked,
   battery guard <n> %`, and one SD record `{"ev":"evt","kind":"pi_halt","reason":…}` per halt.
 
+`````{spec} Pi wake and halt states
+:id: S_FW_PI_STATES
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
+
+```mermaid
+stateDiagram-v2
+  [*] --> PARKED : boot, the parking timer starts
+  PARKED --> DRIVING : ignition 1, wake pulse on the edge if on and 60 s since the last (R_FW_PI_WAKE)
+  HALTED --> DRIVING : ignition 1, wake pulse on the edge
+  DRIVING --> PARKED : ignition 0, the parking timer starts
+  PARKED --> HALTED : parked for the limit, halt pulse (timer or battery) (R_FW_PI_HALT)
+  PARKED --> HALTED : manual halt
+  PARKED --> PARKED : manual wake, the parking timer restarts
+  HALTED --> PARKED : wake pulse (manual), the parking timer restarts
+  DRIVING --> DRIVING : manual halt pulse, no automatic halt while driving
+```
+`````
+
+Source: `firmware/components/cali_core/pi_wake.c: cali_pw_step()`, `cali_pw_pulse()`,
+`cali_ph_pulse()`, `limit_min()`; the state is `s_driving` and `s_halted`. `cali_pw_tick()` passes the
+ignition only while the session is ready (`cali_session_ready()`), else unknown.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| any | ignition unknown | same | nothing; a read gap never makes an edge |
+| `PARKED`, `HALTED` | ignition 1 | `DRIVING` | a wake pulse (GPIO9, 200 ms) when the previous reading was 0 or unknown, wake on ignition is on and the last automatic pulse is 60 s old |
+| `DRIVING` | ignition 0 | `PARKED` | parked since now |
+| `PARKED` | parked for the limit (`ph_min`, at most 10 min with a low battery and the guard on; 0 = no limit) | `HALTED` | a halt pulse (GPIO8, 500 ms), reason `timer` or `battery`; busy: again next step |
+| any | manual wake (`POST /api/pi_wake`, console) | `PARKED` unless driving | parked since now |
+| any | manual halt (`POST /api/pi_halt`, console) | `HALTED`, or `DRIVING` again on the next ignition 1 | a halt pulse, reason `manual` |
+| any | a pulse while either line is low | same | refused (`409 busy`) |
+
+Invariants: at most one automatic halt per park; no automatic halt while driving; the two lines are
+never low together; a line is never driven high.
+
 ### Pi wake + shutdown wiring
 
 ![Wiring from the CoreS3 Port B to the Pi 4 header: yellow G9 to pin 5, white G8 to pin 11, black GND to pin 6](assets/esp-pi-wiring.svg)
