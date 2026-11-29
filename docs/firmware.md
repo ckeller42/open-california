@@ -571,6 +571,19 @@ watchdogs), `link_up()`, `link_lost()`, `link_clear()`. Every way to `DOWN` runs
 `link_clear()`, which logs `link_down` with the reason, and then the rest rules above or the reconnect
 backoff (1 s doubling to 60 s, never inside the 7 s cooldown) decide what comes next.
 
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `DOWN` | `connect_now()` (boot with a bond, the reconnect due, a command, a probe), `connect_bonded()` ok | `CONNECTING` | attempts + 1 |
+| `DOWN` | `connect_bonded()` refused | `DOWN` | a probe ends failed; rest again or the next reconnect on the backoff |
+| `CONNECTING` | `CONNECTED` | `CONNECTED` | the encryption watchdog starts |
+| `CONNECTING` | `CONNECT_FAIL`, or 20 s (`CALI_SESSION_CONNECT_TIMEOUT_MS`) | `DOWN` | `link_down` |
+| `CONNECTED` | `ENC_OK` | `UP` | `link_up` event, heartbeat on, discovery, then the read pass |
+| `CONNECTED` | `ENC_FAIL`, `DISCONNECTED`, or 15 s (`CALI_SESSION_ENC_TIMEOUT_MS`) | `DOWN` | `link_down` |
+| `UP` | `DISCONNECTED`, a failed discovery or heartbeat write, mode `off`, the end of a rest or off probe | `DOWN` | `link_down` with the reason; the rest rules decide |
+
+Invariants: frames are stored and notifications handled only in `UP`; no reconnect comes sooner
+than 7 s after a lost link.
+
 ## Network: WiFi setup and the web UI
 
 The firmware joins a WiFi network and serves on port 80, in every WiFi mode, the calictl web UI (over
@@ -797,11 +810,11 @@ Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/a
 | State | Event | Next state | What the owner sees |
 |---|---|---|---|
 | `FORM` | Connect | `POSTING` | the button is disabled for the join, the retry included |
-| `POSTING` | 200 ok | `WATCHING` | "Connecting to <ssid>…" |
+| `POSTING` | 200 ok | `WATCHING` | "Connecting to ‹ssid›…" |
 | `POSTING` | 400 `ssid`/`psk`, 500 `store` | `FORM` | the reason |
-| `WATCHING` | station, an IP, away once, the setup wizard | `NEXT_ADDRESS` | "Join <ssid> with this phone, then scan the new QR code…" and the station link |
-| `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as <ip>…" and `http://calictl-esp.local` |
-| `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (<why>); back on <ssid>." |
+| `WATCHING` | station, an IP, away once, the setup wizard | `NEXT_ADDRESS` | "Join ‹ssid› with this phone, then scan the new QR code…" and the station link |
+| `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as ‹ip›…" and `http://calictl-esp.local` |
+| `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (‹why›), back on ‹ssid›." |
 | `WATCHING` | setup mode after it left it, or after 3 polls | `FAILED` | not found, wrong password, or could not join |
 
 Invariants: one join per tap; the password field is cleared once the POST is accepted.
@@ -3023,7 +3036,7 @@ within seconds; a downlink that switches camping mode on (and with it the router
 
 `````{spec} LoRa module task states
 :id: S_FW_LORA_STATES
-:links: R_FW_LORA, R_FW_EXPERIMENTAL
+:links: R_FW_LORA
 
 ```mermaid
 stateDiagram-v2

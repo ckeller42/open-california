@@ -126,7 +126,7 @@ installed on the reference van, so they are verified statically only.
 
 ````{spec} Containers
 :id: S_ARCH_CONTAINERS_FLOW
-:links: R_SESSION_SUPERVISOR, R_FW_SHARED_UI, R_FW_CONTROL_API, R_FAKE_UNIT_FIDELITY
+:links: R_FW_CONTROL_API, R_FAKE_UNIT_FIDELITY
 
 ```mermaid
 flowchart TB
@@ -407,6 +407,19 @@ Source: `calictl/device.py: Device.actuate()`, `_session()`, `_arm()`, `_handsha
 `_actuate_on()`. A weak handshake (fewer than 2 auth reads or no subscription) only logs a warning
 and writes anyway. The web UI's writes go through the persistent session (`arm=False`): no handshake,
 no new heartbeat and no disconnect.
+
+| State | Event | Next state | Side effects |
+|---|---|---|---|
+| `Connecting` | not paired | `Failed` | `ConnectionUnavailable` at once, nothing scanned |
+| `Connecting` | 3 connect tries fail (4 s apart, an optional adapter reset after the first) | `Failed` | `ConnectionUnavailable` |
+| `Handshake` | the reads and the subscribe ran (errors only counted) | `Armed` | the heartbeat task starts; a weak handshake logs a warning |
+| `Armed` | `ARM_DELAY_S` | `Writing` | none |
+| `Writing` | each frame written with response | `Writing` or `Readback` | a write error raises |
+| `Readback` | `SETTLE_S`, then the state char read | `Cleanup` | the decoded state is returned |
+| `Cleanup` | always (`finally`) | end | heartbeat stopped; the CLI path disconnects |
+
+Invariants: a control frame is never written before the heartbeat ran `ARM_DELAY_S` on a cold
+session; the heartbeat always stops, also after an error.
 
 The state-char **readback is a write-through echo, never proof of actuation** — trust a human at the
 device, or the unit's genuine `1502` notifications. Full per-step sequence diagrams (the table in section 6: connect,

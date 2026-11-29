@@ -438,7 +438,7 @@ The fast git hooks run on every commit, the slow ones (`pytest`, the full gitlea
 `tools/ci_changes.py` says their area changed, and the job `ci-ok` fails when a job it needs failed
 or was cancelled; a job its filter skipped counts as passed, and `pairing-real-stack` and `ios` are
 not needed. `docs-touched.yml` checks that a runtime change ships with docs. A merge to `main` runs
-every job, and only there `firmware-release`, `coverage-badge` and the docs deploy.
+every job but `ios`, and only there `firmware-release`, `coverage-badge` and the docs deploy.
 ```
 
 `````{spec} A pull request from commit to merge
@@ -463,9 +463,9 @@ CI->>CI: changes: tools/ci_changes.py, one output per area
 par always
   CI->>CI: test, pre-commit, no-vendor-material, install-script, docs, codec-parity
 and when the area changed
-  CI->>CI: gui-e2e, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim, ios
-and not required
-  CI->>CI: pairing-real-stack (continue-on-error)
+  CI->>CI: gui-e2e, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim
+and not required by ci-ok
+  CI->>CI: pairing-real-stack (continue-on-error), ios (when ios/ changed)
 end
 CI->>CI: ci-ok: fails on a needed job failed or cancelled, skipped counts as passed
 GH->>DT: pull_request (also on an edited description)
@@ -474,7 +474,7 @@ GH->>R: Claude review (claude-code-review.yml), CodeRabbit (.coderabbit.yaml)
 R-->>GH: review comments
 Note over GH: which checks the merge requires is branch protection, not in the repository (inferred: ci-ok and docs-touched)
 D->>GH: merge
-GH->>CI: push to main: every job, plus firmware-release and coverage-badge
+GH->>CI: push to main: every job but ios, plus firmware-release and coverage-badge
 ```
 `````
 

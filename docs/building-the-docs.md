@@ -61,7 +61,7 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
 
 `````{spec} The docs build and its deploy
 :id: S_DOCS_BUILD_SEQ
-:links: R_DIAGRAMS_LINKED, R_DOCS_STYLE
+:links: R_DIAGRAMS_LINKED
 
 ```mermaid
 sequenceDiagram
