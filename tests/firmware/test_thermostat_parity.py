@@ -94,6 +94,14 @@ def test_vectors_cover_the_control_branches():
         "lead_flips_error",
         "lead_gap_reset",
         "cur_level_none",
+        "cooling_max",
+        "cooling_max_in_dwell",
+        "hold_below_target",
+        "kick_hold",
+        "kick_again",
+        "kick_end_from",
+        "kick_end_demand",
+        "fast_down_above",
         "neg_half_p",
         "neg_half_level",
         "pos_half_level",
@@ -115,6 +123,11 @@ def test_vectors_cover_the_control_branches():
         "continuous_hold_overheat",
         "blocked_known_frames",
         "wait_left_ceil",
+        "takeover_keeps_level",
+        "resume_auto",
+        "resume_waiting",
+        "resume_wait",
+        "resume_drop_off",
         *(
             "blocked_" + c
             for c in ("NOT_INSTALLED", "FAULT", "TIMER_ARMED", "NO_CAMPING", "IGNITION", "NO_REFERENCE")

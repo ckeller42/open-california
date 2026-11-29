@@ -48,6 +48,8 @@ REMOTE_SCRIPTS = (
     "ttn.js",
     "lora_decode.js",
     "remote.js",
+    "vendor/mqtt/mqtt.min.js",
+    "hub.js",
 )
 
 
@@ -186,6 +188,15 @@ def test_remote_never_calls_same_origin_api(site, ttn, error_gated_page):
         )
         assert all(r.startswith("remote: no /api/") for r in refused), refused
         assert len(reqs) == n
+        # the remote menu (no hub configuration): its own screens, never the local app's Device status
+        pg.locator("#menu").click()
+        items = pg.get_by_role("menuitem")
+        expect(items.first).to_be_visible()
+        names = items.all_inner_texts()
+        assert {"Set up LoRa", "Scan the van's code", "Remove this van"} <= set(names), names
+        assert names.index("Scan the van's code") < names.index("Set up LoRa")  # the van's code first (R43)
+        assert "Device status" not in names and "Settings: only in the van's WiFi" not in names
+        pg.keyboard.press("Escape")
         assert secret not in pg.content()
         energy = json.loads(pg.evaluate("localStorage.getItem('oc.remote.energy')"))
         assert energy and energy[-1]["solar_wh"] == 123.4 and energy[-1]["boot"] == 7
@@ -356,3 +367,40 @@ def test_another_van_starts_its_own_energy_history(site, ttn, error_gated_page):
                              return JSON.parse(localStorage.getItem('oc.remote.energy')).length; }"""
         )
         assert n == 0
+
+
+def test_a_phone_without_a_van_is_sent_to_the_vans_code(site, error_gated_page):
+    """Review finding 16: the first open without any van names "Scan the van's code" (every phone needs
+    it), not the LoRa setup (a TTN account)."""
+    with error_gated_page(site, init_script="window.OC_REMOTE = true;", service_workers="block") as pg:
+        expect(
+            pg.get_by_text(
+                "No van on this phone yet: scan the van's code (with LoRa only: set up LoRa, needs a TTN account)."
+            )
+        ).to_be_visible()
+        # F1 (onboarding run 2026-11-18): no tiles with made-up values, the two ways in as buttons
+        expect(pg.get_by_role("button", name="Scan the van's code")).to_be_visible()
+        expect(pg.get_by_role("button", name="Set up LoRa")).to_be_visible()
+        expect(pg.get_by_text("Ignition off")).to_have_count(0)
+        pg.get_by_role("button", name="Scan the van's code").click()
+        expect(pg.locator("#title")).to_have_text("Scan the van's code")
+
+
+NOHUB = (
+    "No remote hub set up on this phone: values come only over LoRa. Scan the van's code to see live data."
+)
+
+
+def test_lora_only_phone_says_why_the_values_are_old(site, ttn, error_gated_page):
+    """2026-11-26: a phone without a remote hub showed two-day-old LoRa values ("LoRa — display only") without a
+    word why, and the owner took MQTT for broken. The banner names the missing hub and leads to "Scan the van's
+    code"; the key stays off the screen."""
+    _, secret = ttn.make_key("read")
+    ttn.add_uplink(DEV, 2, port2(), datetime.now(UTC) - timedelta(days=2))
+    with error_gated_page(site, init_script=_init(ttn, secret), service_workers="block") as pg:
+        expect(pg.locator(".summary")).to_contain_text("11 / 29 l")
+        expect(pg.locator("#conn")).to_contain_text(NOHUB)
+        assert secret not in pg.content()
+        pg.locator("#conn").get_by_role("button", name="Scan the van's code").click()
+        expect(pg.locator("#title")).to_have_text("Scan the van's code")
+        expect(pg.locator("#conn")).not_to_contain_text(NOHUB)  # the scan screen itself needs no pointer

@@ -24,13 +24,21 @@
 static int s_state = CALI_SD_ABSENT;
 static uint32_t s_total_mb, s_free_mb;
 static uint32_t s_last_seq;   /* 0 = none yet */
+static int s_flog = CALI_FLOG_NONE;   /* the flash store (R_FW_FLASH_LOG) */
+static uint32_t s_flog_total_kb, s_flog_free_kb;
 
 /* ---- owner task ---- */
 static cali_sdlog_put_fn s_put;
 static uint32_t s_dropped;   /* any task (text records): __atomic */
 static uint64_t s_next_snap;
 
-static int logging(void) { return s_put && __atomic_load_n(&s_state, __ATOMIC_ACQUIRE) == CALI_SD_OK; }
+/* a store is open: the card, or (no usable card) the flash log */
+static int store_ok(void) {
+    return __atomic_load_n(&s_state, __ATOMIC_ACQUIRE) == CALI_SD_OK ||
+           __atomic_load_n(&s_flog, __ATOMIC_ACQUIRE) == CALI_FLOG_OK;
+}
+
+static int logging(void) { return s_put && store_ok(); }
 
 /* Stamp r and queue it: 0, or -1 (dropped and counted). */
 static int stamp_put(cali_sdlog_rec_t *r, int ev, uint16_t c, const void *data, size_t len) {
@@ -117,10 +125,30 @@ void cali_sdlog_card(int state, uint32_t total_mb, uint32_t free_mb) {
     __atomic_store_n(&s_state, state, __ATOMIC_RELEASE);
 }
 
+void cali_sdlog_flog_json(cali_json_t *j) {
+    static const char *const STATE[] = {"none", "error", "idle", "ok"};
+    int st = __atomic_load_n(&s_flog, __ATOMIC_ACQUIRE);
+    int sized = st == CALI_FLOG_IDLE || st == CALI_FLOG_OK;
+    cali_json_obj_begin(j);
+    cali_json_key(j, "state");
+    cali_json_str(j, STATE[st]);
+    cali_json_key(j, "total_kb");
+    if (sized) cali_json_int(j, __atomic_load_n(&s_flog_total_kb, __ATOMIC_RELAXED)); else cali_json_null(j);
+    cali_json_key(j, "free_kb");
+    if (sized) cali_json_int(j, __atomic_load_n(&s_flog_free_kb, __ATOMIC_RELAXED)); else cali_json_null(j);
+    cali_json_obj_end(j);
+}
+
+void cali_sdlog_flash(int state, uint32_t total_kb, uint32_t free_kb) {
+    __atomic_store_n(&s_flog_total_kb, total_kb, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_flog_free_kb, free_kb, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_flog, state, __ATOMIC_RELEASE);
+}
+
 /* ---- SD task ---- */
 static char s_dir[PATH_MAX_LEN];
 static FILE *s_f;
-static uint32_t s_next = 1;   /* the seq the next record gets */
+static uint32_t s_next = 1;   /* the seq the next record gets; survives close: the floor of the next open */
 static uint32_t s_seg_first;  /* the open segment's name */
 static long s_seg_bytes;
 static uint32_t s_written;    /* the last seq written (buffered); published as last_seq once synced */
@@ -289,6 +317,7 @@ static long recover(uint32_t first) {
 }
 
 int cali_sdlog_open(const char *dir) {
+    uint32_t seq_floor = s_next;   /* the store may change (card <-> flash): seq never goes back in a boot */
     cali_sdlog_close();
     if ((size_t)snprintf(s_dir, sizeof s_dir, "%s", dir) >= sizeof s_dir) return -1;
     (void)mkdir(s_dir, 0777);   /* exists already: fine; unusable: opendir/fopen say so */
@@ -298,9 +327,9 @@ int cali_sdlog_open(const char *dir) {
         kept = recover(newest);
     } else {
         s_next = 1;
-        newest = 1;
     }
-    if (kept >= CALI_SDLOG_SEGMENT_BYTES) {   /* full: start the next one */
+    if (s_next < seq_floor) s_next = seq_floor;   /* before open_seg: a failed open keeps the floor too */
+    if (kept == 0 || kept >= CALI_SDLOG_SEGMENT_BYTES) {   /* empty or full: a segment named for its first record */
         newest = s_next;
         kept = 0;
     }
@@ -341,7 +370,7 @@ int cali_sdlog_delete_oldest(void) {
     if (!old || old > s_seg_first) return -1;   /* only the open segment (or newer junk) is left */
     seg_path(p, sizeof p, old);
     if (remove(p) != 0) return -1;
-    cali_log("sdlog: card above 90%%, deleted %lu.jsonl", (unsigned long)old);
+    cali_log("sdlog: %s above 90%%, deleted %lu.jsonl", s_dir, (unsigned long)old);
     return 0;
 }
 
@@ -365,7 +394,7 @@ void cali_sdlog_page_buffer(char *buf, size_t cap) {
 }
 
 int cali_sdlog_page_request(uint32_t since, uint32_t max) {
-    if (!s_pg_buf || __atomic_load_n(&s_state, __ATOMIC_ACQUIRE) != CALI_SD_OK) return -1;
+    if (!s_pg_buf || !store_ok()) return -1;
     if (__atomic_load_n(&s_pg, __ATOMIC_ACQUIRE) == PAGE_REQ) return -2;
     s_pg_since = since;
     s_pg_max = max;

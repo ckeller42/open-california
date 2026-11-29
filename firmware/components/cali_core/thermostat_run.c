@@ -33,6 +33,8 @@ static cali_thermo_state_t S;
 static cali_thermo_out_t s_out;     /* the last step's output (status) */
 static const char *s_reason;        /* the last reason that was not NULL */
 static int s_on, s_req, s_due;
+static int s_auto_kv;               /* the stored CALI_THERMO_AUTO_KEY: AUTO is on */
+static uint64_t s_resume_until;     /* the end of a resume's wait after the boot; 0 = not started */
 static uint64_t s_next;
 static uint64_t s_link_wait;        /* an AUTO tap waits for the link it woke until this uptime; 0 = not yet */
 static uint64_t s_heater_seen;      /* the time of the last 1702 frame the tick looked at */
@@ -252,7 +254,7 @@ static void eta_update(uint64_t now, const cali_thermo_in_t *in, int32_t rem_min
 }
 
 static void step(uint64_t now) {
-    int mode_before = S.mode;
+    int mode_before = S.mode, resume_before = S.resume;
     cali_thermo_in_t in;
     inputs(&in, now, 1);
     const codec_kv_t *h = s_h;
@@ -265,13 +267,25 @@ static void step(uint64_t now) {
 
     cali_thermo_step(&in, &C.s, &S, &s_out);
     s_stepped = 1;
+    if (resume_before && !S.resume) {
+        cali_log("thermostat: resume after the boot %s", S.mode != CALI_THERMO_OFF ? "done" : "dropped");
+        cali_diag_evt("thermo", "\"e\":\"resume\",\"r\":\"%s\",\"m\":\"%s\",\"h\":\"%s\"",
+                      s_out.reason ? s_out.reason : "", cali_thermo_mode_names[S.mode],
+                      cali_thermo_heater_names[s_out.status.heater]);
+    }
+    {   /* AUTO on (or a resume that waits) is stored, so a boot takes the heater over again; written on a change only */
+        uint8_t want = (uint8_t)(s_on && (S.resume || S.mode == CALI_THERMO_AUTO || S.mode == CALI_THERMO_DEGRADED ||
+                                          S.mode == CALI_THERMO_WAITING));
+        if (want != s_auto_kv && cali_kv_set(CALI_THERMO_AUTO_KEY, &want, 1) == 0) s_auto_kv = want;
+    }
     eta_update(now, &in, field(h, nh, "RunningTimeinAction"));
 
     if (s_out.reason && (!s_reason || strcmp(s_out.reason, s_reason) != 0 || S.mode != mode_before))
         cali_log("thermostat: %s (mode %s, heater %s)", s_out.reason, cali_thermo_mode_names[S.mode],
                  cali_thermo_heater_names[s_out.status.heater]);
     if (s_out.reason) s_reason = s_out.reason;
-    int busy = S.mode != CALI_THERMO_OFF || S.has_pending;   /* a mode, or a stop still pending in OFF */
+    /* a mode, a stop still pending in OFF, or a resume that waits for its inputs */
+    int busy = S.mode != CALI_THERMO_OFF || S.has_pending || S.resume;
     if (s_on || mode_before != CALI_THERMO_OFF || busy) {   /* a disabled idle one logs nothing */
         char b[6][16], r[40] = "null";
         int32_t want = S.has_pending && strcmp(S.pending.what, "level") == 0 ? S.pending.value
@@ -306,7 +320,8 @@ static void step(uint64_t now) {
     X(hyst, 0, I32) X(min_dwell_ms, 1, I32) X(band_hi, 1, I32) X(hot_hold_ms, 1, I32)            \
     X(overheat, 1, I32) X(min_level, 1, 10) X(stale_after_ms, 1, I32) X(heater_stale_ms, 1, I32) \
     X(batt_min_dv, 100, 150) X(batt_hold_ms, 1, I32) X(verify_ms, 1, I32) X(runtime_min, 10, 120)    \
-    X(night_wait_ms, 1, I32) X(night_confirm_ms, 1, I32)
+    X(night_wait_ms, 1, I32) X(night_confirm_ms, 1, I32) X(band_lo, 0, I32) X(cool_rate, 1, I32) \
+    X(kick_ms, 1, I32)
 #define X(m, lo, hi) #m,
 const char *const cali_thermo_cfg_keys[CALI_THERMO_CFG_N] = {CFG_TABLE(X)};
 #undef X
@@ -340,7 +355,7 @@ typedef struct {
     uint8_t ver, pad[3];
     cali_thermo_run_cfg_t c;
 } th_blob_t;
-#define TH_BLOB_VER 2
+#define TH_BLOB_VER 4
 /* Version 1 (no night_wait_ms, night_confirm_ms, night): loaded with those at their defaults, so the
  * settings of an older firmware survive the update. */
 #define TH_V1_CFG_N 17   /* period_ms .. runtime_min: a prefix of cali_thermo_cfg_t */
@@ -352,6 +367,12 @@ typedef struct {
     int outside_on;
 } th_blob_v1_t;
 typedef char th_blob_v1_size[sizeof(th_blob_v1_t) == 132 ? 1 : -1];   /* the layout on the van */
+/* Version 2 (19 settings, no band_lo, cool_rate) and version 3 (21 settings, no kick_ms): the version
+ * byte, 3 pad bytes, the first settings of cali_thermo_cfg_t, then the rest of cali_thermo_run_cfg_t as
+ * now (144 and 152 bytes on the van). Loaded with the newer settings at their defaults. */
+#define TH_RUN_TAIL (sizeof(cali_thermo_run_cfg_t) - sizeof(cali_thermo_cfg_t))   /* target .. night */
+typedef char th_run_tail_size[TH_RUN_TAIL == 64 ? 1 : -1];   /* the layout on the van */
+typedef char th_run_tail_at[offsetof(cali_thermo_run_cfg_t, target) == sizeof(cali_thermo_cfg_t) ? 1 : -1];
 
 static int cfg_valid(const cali_thermo_run_cfg_t *c) {
     cali_thermo_cfg_t s = c->s;
@@ -387,22 +408,38 @@ static int cfg_from_v1(const void *raw, size_t len, cali_thermo_run_cfg_t *c) {
     return 0;
 }
 
+/* a stored version-2 or version-3 record into *c (the rest at the defaults already there); 0 when it is one */
+static int cfg_from_v23(const void *raw, size_t len, cali_thermo_run_cfg_t *c) {
+    const uint8_t *b = raw;
+    size_t n = len > 0 && b[0] == 2 ? 19 : len > 0 && b[0] == 3 ? 21 : 0;   /* settings in the record */
+    if (n == 0 || len != 4 + n * sizeof(int32_t) + TH_RUN_TAIL) return -1;
+    memcpy(&c->s, b + 4, n * sizeof(int32_t));
+    memcpy((char *)c + sizeof c->s, b + 4 + n * sizeof(int32_t), TH_RUN_TAIL);   /* target .. night, as now */
+    return 0;
+}
+
 void cali_thermo_run_init(void) {
     uint8_t b;
     size_t n = 1;
     th_blob_t blob;
     size_t bn = sizeof blob;
-    cali_thermo_run_cfg_t v1;
+    cali_thermo_run_cfg_t old;   /* an older record, converted */
     s_on = cali_kv_get(CALI_THERMO_ON_KEY, &b, &n) == CALI_KV_OK && n == 1 && b != 0;   /* missing = off */
+    n = 1;
+    s_auto_kv = cali_kv_get(CALI_THERMO_AUTO_KEY, &b, &n) == CALI_KV_OK && n == 1 && b != 0;   /* missing = off */
+    s_resume_until = 0;
     static const cali_thermo_run_cfg_t DEFAULTS = {.s = CALI_THERMO_DEFAULTS, .target = CALI_THERMO_TARGET_DEFAULT};
     C = DEFAULTS;
-    v1 = DEFAULTS;
+    old = DEFAULTS;
     if (cali_kv_get(CALI_THERMO_CFG_KEY, &blob, &bn) == CALI_KV_OK) {
         if (bn == sizeof blob && blob.ver == TH_BLOB_VER && cfg_valid(&blob.c)) C = blob.c;
-        else if (cfg_from_v1(&blob, bn, &v1) == 0 && cfg_valid(&v1)) C = v1;
+        else if (cfg_from_v1(&blob, bn, &old) == 0 && cfg_valid(&old)) C = old;
+        else if (cfg_from_v23(&blob, bn, &old) == 0 && cfg_valid(&old)) C = old;
     }
     s_rev = 0;
+    s_reason = NULL;
     cali_thermo_init(&S);
+    S.resume = s_on && s_auto_kv;   /* never with the feature off: the first step then clears the stored flag */
     memset(&s_out, 0, sizeof s_out);
     s_stepped = 0;
     s_en = 0;
@@ -413,7 +450,7 @@ void cali_thermo_run_init(void) {
     s_out.status.t_ref = s_out.status.t_out = s_out.status.level = CALI_THERMO_NONE;
     s_out.status.end = "none";
     s_out.status.wait_left_s = CALI_THERMO_NONE;
-    cali_log("thermostat: %s", s_on ? "enabled" : "disabled");
+    cali_log("thermostat: %s%s", s_on ? "enabled" : "disabled", S.resume ? ", AUTO was on: resume" : "");
 }
 
 void cali_thermo_run_tick(uint64_t now_ms) {
@@ -426,7 +463,7 @@ void cali_thermo_run_tick(uint64_t now_ms) {
         int n = frame_fields("airheater", 1, kv);
         s_heater_seen = hat;
         int32_t err = field(kv, n, "ErrorCode");
-        if (field(kv, n, "FaultTriggerBit") > 0 || err > 0) s_due = 1;
+        if (field(kv, n, "FaultTriggerBit") > 0 || err > 0 || S.resume) s_due = 1;   /* a resume acts on a fresh read */
         if (err > 0) s_heater_fault = (int)err;
         else if (field(kv, n, "NormalOperation") > 0 || field(kv, n, "PermanentOperation") > 0) s_heater_fault = 0;
     }
@@ -442,6 +479,17 @@ void cali_thermo_run_tick(uint64_t now_ms) {
         }
     }
     s_link_wait = 0;
+    /* a resume after the boot: wake and hold the link (1702 is read at once) for up to CALI_THERMO_RESUME_WAIT_MS */
+    if (S.resume && !s_resume_until) {
+        s_resume_until = now_ms + CALI_THERMO_RESUME_WAIT_MS;
+        cali_session_hold(1);
+        cali_session_connect_now();
+    } else if (S.resume && now_ms >= s_resume_until) {
+        S.resume = 0;   /* the inputs did not come in: the step stores AUTO off */
+        cali_log("thermostat: resume after the boot timed out");
+        cali_diag_evt("thermo", "\"e\":\"resume\",\"r\":\"timeout\"");
+        s_due = 1;
+    }
     if (!s_due && now_ms < s_next) return;
     s_due = 0;
     step(now_ms);

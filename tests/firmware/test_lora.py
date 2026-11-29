@@ -169,6 +169,36 @@ def test_port2_interval_keeps_its_share_in_every_rolling_day(cli):
     assert run(cli, "interval 0 12 50 60") == [str(86400 // (15000 // 2793))]  # SF12: 5 a day, 17280 s
 
 
+def test_refused_port2_retries_once_soon(cli):
+    """The module refused the port-2 send (AT_BUSY_ERROR, AT_ERROR: nothing of ours went out, but
+    the stack may have sent its own MAC answers on port 0): one retry after 120 s, not the whole
+    SF12 interval; a second refusal in a row waits the normal interval (no retry loop on air).
+
+    .. test:: lora refused port 2: one retry after 120 s, then the normal interval
+       :id: T_FW_LORA_REFUSED_RETRY
+       :links: R_FW_LORA
+    """
+    assert run(cli, "round 0 12 1", "round 120 12 1", "round 17400 12 1", "round 17520 12 0") == [
+        "120 1",
+        "17280 0",
+        "120 1",
+        "17280 0",
+    ]
+    assert run(cli, "round 0 12 0", "round 17280 12 0") == ["17280 0", "17280 0"]
+
+
+def test_port3_leaves_room_for_mac_commands(cli):
+    """Port 3 fills up to the regional limit less 15 B of FOpts, so a queued MAC answer never
+    makes the stack refuse it; the largest entry (2 + CODEC_FRAME_MAX 32) still fits at SF12.
+
+    .. test:: lora port 3 leaves 15 B for MAC answers in FOpts
+       :id: T_FW_LORA_PORT3_FOPTS
+       :links: R_FW_LORA
+    """
+    assert run(cli, "port3max 12", "port3max 9", "port3max 7") == ["36", "100", "207"]
+    assert int(run(cli, "port3max 12")[0]) >= 2 + 32
+
+
 def test_downlinks_and_backoff(cli):
     out = run(cli, *(f"dl {k}" for k in range(9)), "dl 86400")
     assert out[:8] == [f"1 {k + 1}" for k in range(8)] and out[8] == "0 8" and out[9] == "1 8"
@@ -730,3 +760,144 @@ def test_decode_refuses_unknown_version(cli):
         d = web_decode(port, bytes([99]) + bytes(length - 1))
         assert d["version"] == 99 and d["fn"] == {} and set(d) == {"port", "version", "fn"}
         assert formatter(port, bytes([99]) + bytes(length - 1))["errors"]
+
+
+def test_posted_command_is_submitted_on_the_next_tick(cli):
+    """A command the LoRa task posted goes to cali_ctl_submit (src "lora") on the owner task's next tick, in order.
+
+    .. test:: a posted LoRa command is submitted by the owner task's tick
+       :id: T_FW_LORA_CMD_TICK
+    """
+    posts = ("cmdpost airheater power on", "cmdpost campingmode master off")
+    out = run(cli, "console on", *posts, "tick 0", "tick 1")
+    assert [o for o in out if o.startswith("SUBMIT")] == [
+        "SUBMIT airheater power on lora",
+        "SUBMIT campingmode master off lora",
+    ]
+    assert "LOG lora: command airheater on -> %d" % 5 in out  # the submit result is logged
+
+
+PENDING, BUSY, NOT_READY = 5, 6, 7  # enum cali_ctl_rc_e
+
+
+def _submits(out):
+    return [o for o in out if o.startswith("SUBMIT")]
+
+
+def test_command_waits_for_the_camper_link_and_is_submitted_once(cli):
+    """C1: a LoRa command that meets a resting (NOT_READY) or busy link is held on the owner task and offered again
+    every 2 s until the link takes it; once taken it is not offered again, and the next queued command follows.
+
+    .. test:: a LoRa command waits for the camper link instead of being lost
+       :id: T_FW_LORA_CMD_WAIT
+    """
+    out = run(
+        cli,
+        "console on",
+        "submitrc %d" % NOT_READY,
+        "cmdpost airheater power on",
+        "cmdpost campingmode master on",
+        "tick 0",
+        "tick 1000",  # inside the 2 s retry step: not offered
+        "tick 2000",
+        "submitrc %d" % BUSY,
+        "tick 4000",
+        "submitrc %d" % PENDING,
+        "tick 6000",
+        "tick 8000",
+        "tick 60000",
+    )
+    assert _submits(out) == ["SUBMIT airheater power on lora"] * 4 + ["SUBMIT campingmode master on lora"]
+    assert out.count("LOG lora: command airheater on waits for the camper link") == 1
+    assert "LOG lora: command airheater on -> %d" % PENDING in out
+    assert "LOG lora: command campingmode on -> %d" % PENDING in out
+    assert not any("dropped" in o for o in out)
+
+
+def test_command_dropped_after_the_wait_with_a_log(cli):
+    """C1: a link that never becomes ready: the command is dropped 120 s after its arrival with a log line. The next
+    command's 120 s also count from its own arrival, not from when it left the queue.
+
+    .. test:: a held LoRa command is dropped 120 s after its arrival
+       :id: T_FW_LORA_CMD_BOUND
+    """
+    out = run(
+        cli,
+        "console on",
+        "submitrc %d" % NOT_READY,
+        "cmdpost airheater power off 0",
+        *("tick %d" % t for t in range(0, 30001, 2000)),
+        "cmdpost campingmode master off 30000",  # arrives while the heater command is held
+        *("tick %d" % t for t in range(32000, 152001, 2000)),
+    )
+    heater = [o for o in _submits(out) if "airheater" in o]
+    camping = [o for o in _submits(out) if "campingmode" in o]
+    assert len(heater) == 60  # 0, 2, ... 118 s; at 120 s it is dropped without another try
+    assert len(camping) == 15  # taken at 120 s, offered until 150 s = its arrival + 120 s
+    assert "LOG lora: command airheater off dropped: the camper link was not ready in 120 s" in out
+    assert "LOG lora: command campingmode off dropped: the camper link was not ready in 120 s" in out
+    last_heater = max(i for i, o in enumerate(out) if "airheater" in o)
+    assert out.index("SUBMIT campingmode master off lora") > last_heater
+
+
+def test_held_commands_dropped_when_lora_goes_off(cli):
+    """Switching LoRa off (also `lora forget`, which turns the switch off first) drops the held command and the
+    queue with one log line; nothing is offered after that.
+
+    .. test:: LoRa off drops held LoRa commands
+       :id: T_FW_LORA_CMD_OFF
+    """
+    out = run(
+        cli,
+        "console on",
+        "submitrc %d" % NOT_READY,
+        "cmdpost airheater power on",
+        "cmdpost campingmode master on",
+        "tick 0",
+        "console off",
+        "submitrc %d" % PENDING,
+        "tick 2000",
+        "tick 4000",
+    )
+    assert _submits(out) == ["SUBMIT airheater power on lora"]
+    assert [o for o in out if "dropped" in o] == ["LOG lora: 2 held commands dropped: LoRa is off"]
+
+
+def test_drop_empties_the_slot_and_the_queue(cli):
+    """cali_lora_cmds_drop (a new data key; a newer WiFi command): the held command and the queue go, one log line;
+    an empty drop logs nothing; a later command runs normally."""
+    out = run(
+        cli,
+        "console on",
+        "submitrc %d" % NOT_READY,
+        "cmdpost airheater power on",
+        "cmdpost campingmode master on",
+        "tick 0",
+        "cmddrop new data key",
+        "cmddrop new data key",
+        "submitrc %d" % PENDING,
+        "tick 2000",
+        "cmdpost airheater power off 3000",
+        "tick 4000",
+    )
+    assert _submits(out) == ["SUBMIT airheater power on lora", "SUBMIT airheater power off lora"]
+    assert [o for o in out if "dropped" in o] == ["LOG lora: 2 held commands dropped: new data key"]
+
+
+HIL_DIAG = "RX1DL,RX2DL,RX2DR,RX2FQ,JN1DL,JN2DL,BAND,CLASS,ADR,DR,NJS"  # tools/esplab/hil.sh diag
+
+
+def test_console_lora_at_takes_long_lists(cli):
+    """A list longer than the console's 23-character token buffer is still one list (the field bug on fw
+    97924c08: it fell through to the usage line). Up to CALI_LORA_AT_LIST_MAX (96) characters; one more is
+    refused, and so is a second word."""
+    assert run(cli, f"console at {HIL_DIAG}") == [f"AT {HIL_DIAG}"]
+    at_max = "RX1DL," * 15 + "NJS,DR"
+    assert len(at_max) == 96
+    assert run(cli, f"console at {at_max}") == [f"AT {at_max}"]
+    too_long = at_max + ",DR"
+    assert run(cli, f"console at {too_long}")[0].startswith("LOG lora: at: not a readable setting")
+    out = run(cli, "console at RX1DL RX2DL")
+    assert out[0].startswith("LOG lora: at: one list, no spaces") and not [
+        x for x in out if x.startswith("AT ")
+    ]

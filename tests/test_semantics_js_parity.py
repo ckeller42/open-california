@@ -174,6 +174,7 @@ def test_adapter_interprets_like_python_and_synthesizes_meta():
                 "rest_next_s": None,
                 "link_redial": False,  # ... nor link.redial (R_FW_BLE_VIEWER_KEEP)
                 "sd": None,  # an older firmware without device.sd / device.res / device.battery
+                "flog": None,  # ... nor device.flog (R_FW_FLASH_LOG)
                 "res": None,
                 "battery": None,
                 "time": None,  # ... nor device.time / ota / display / auto_camper / experimental
@@ -186,6 +187,7 @@ def test_adapter_interprets_like_python_and_synthesizes_meta():
                 "lora_on": None,  # ... nor experimental.lora: a firmware without the switch
                 "setup": None,  # ... nor device.setup (the first-time setup wizard)
                 "lora": None,  # ... nor device.lora (R_FW_LORA)
+                "hub": None,  # ... nor device.hub (the remote hub's MQTT client)
             },
         },
     )
