@@ -894,6 +894,41 @@ sequenceDiagram
 ```
 ````
 
+The web UI's side of the hold, as states:
+
+`````{spec} Roof hold-to-move in the web UI
+:id: S_UI_ROOF_HOLD_STATES
+:links: R_ROOF_ACTUATE, R_ROOF_VIEW_STREAM
+
+```mermaid
+stateDiagram-v2
+  [*] --> UNARMED : roof page open, view posted
+  UNARMED --> ARMED : checklist ticked
+  ARMED --> UNARMED : checklist unticked, page left or tab hidden (view leave)
+  ARMED --> ARMED : press within 1 s of the last move start, ignored
+  ARMED --> HELD : press Open or Close, ignition on, not blocked, roofHold set, move queued
+  %% BUG: the press goes through the single-flight queue, so a STOP sent at once can overtake a queued press, which then moves without a hold
+  HELD --> ARMED : release anywhere, pointer leaves the button, or Stop, STOP posted out of band
+  %% BUG: a tab hidden mid-hold clears roofArmed but keeps roofHold, so render() stays paused until the next release anywhere
+  HELD --> HELD : tab hidden, view leave, roofHold kept
+```
+`````
+
+Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelease()`, `roofStop()`,
+`roofViewSync()`, `command()`, `processQueue()`. While `roofHold` is set, `command()` and
+`processQueue()` never call `render()`, so the held button is never rebuilt under the finger.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `UNARMED` | checklist ticked | `ARMED` | Open and Close enabled when the ignition is on and no blocking alert |
+| `ARMED` | checklist unticked, view not visible | `UNARMED` | `POST /api/roof {"action":"leave"}` |
+| `ARMED` | pointerdown or Space/Enter on Open/Close, 1 s since the last start | `HELD` | `roofHold` = the direction, `command("roof", dir)` queued |
+| `HELD` | document pointerup, pointercancel, keyup, pointerleave, Stop | `ARMED` | `roofHold` null, `POST /api/command` roof stop at once, `render()` |
+| `HELD` | tab hidden | `HELD` | `roofArmed` false, view leave; `roofHold` stays |
+
+Invariants: STOP never waits in the command queue; the screen is not rebuilt while a move is held.
+
+
 **Evidence.** The frame model comes from the app's roof code and matches captures of the real
 app opening and closing the real roof ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). {term}`Control char <GATT characteristic>` `1401` is ATT handle `0x0037`;
 state `1402` is handle `0x0033`. The frame is 5 bytes, and the direction bytes match
