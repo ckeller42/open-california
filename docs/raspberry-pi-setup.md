@@ -363,6 +363,40 @@ sudo systemctl daemon-reload && sudo systemctl enable --now calictl-esp-ingest.t
 journalctl -u calictl-esp-ingest -n 20            # the per-run summary
 ```
 
+`````{spec} One esp-ingest run
+:id: S_PI_ESP_INGEST_SEQ
+:links: R_ESP_INGEST_GAPFILL, R_ESP_INGEST_DIAG, R_FW_LOG_API
+
+```mermaid
+sequenceDiagram
+participant T as systemd timer (5 min)
+participant I as calictl esp-ingest
+participant C as Cursor file
+participant E as Satellite web (owner task)
+participant SD as SD task (card or flash log)
+participant DB as InfluxDB
+T->>I: start
+I->>C: load seq and the replay state
+loop until more is false
+  I->>E: GET /api/log?since=<seq>&max=500
+  E->>SD: page request
+  SD-->>E: records with seq > since, oldest first
+  E-->>I: NDJSON lines, trailer next, more, boot, lost
+  alt the page fails
+    I->>E: the same page again, 2 s then 4 s apart, 3 tries in all
+  end
+  Note over I: lost > 0: records deleted at 90 % full, counted
+  I->>I: stamp (ts, or back-stamped in the same boot), hold the current boot's unstamped tail
+  I->>I: replay frames through serve's decode and water guard
+  I->>DB: Flux: buspi's own points around the batch
+  DB-->>I: times per function
+  I->>I: keep only gaps (no buspi point within 90 s), last per 30 s slot
+  I->>DB: write points, tag source=esp, diagnostics as they are
+  I->>C: save the last seq and the replay state (only after the write)
+end
+```
+`````
+
 ## ESP soak report
 
 `tools/esplab/soak_report.py` reads the last 72 h of the {term}`satellite`'s diagnostics (`esp_evt`,

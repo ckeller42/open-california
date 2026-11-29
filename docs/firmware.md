@@ -1229,6 +1229,59 @@ Invariants:
 - Only `VERIFYING` with a matching SHA-256 switches the boot partition.
 - A confirmed image (`verify` `valid`, slot marked) never goes to `REBOOTING` through a rollback (`409 confirmed`).
 
+The same install as a sequence, from the button to the confirmed image:
+
+`````{spec} OTA check, install and verdict
+:id: S_FW_OTA_SEQ
+:links: R_FW_OTA
+
+```mermaid
+sequenceDiagram
+actor O as Owner
+participant UI as Web UI
+participant W as Satellite web (owner task)
+participant T as OTA task
+participant G as GitHub release
+participant B as Bootloader
+O->>UI: Install
+UI->>W: POST /api/ota {"action":"install"}
+W->>T: cali_ota_request(1), state checking
+W-->>UI: 200 {"ok":true}
+T->>G: GET <channel>/manifest.json?t=<uptime ms>
+G-->>T: sha, sha256, size
+alt sha is the running build
+  T->>T: state up_to_date
+else another build
+  T->>T: state downloading
+  T->>G: GET <channel>/cali_fw.bin
+  G-->>T: image into the inactive slot
+  T->>T: state verifying, SHA-256 of the slot
+  alt SHA-256 differs or the download failed
+    T->>T: slot aborted, state error
+  else SHA-256 matches
+    T->>T: boot partition switched, state rebooting
+    T->>B: restart
+    B->>W: boot the new slot, pending verify
+  end
+end
+loop every poll
+  UI->>W: GET /api/state
+  W-->>UI: device.ota state, progress_pct, verify
+end
+Note over W: owner tick: cali_ota_verify_step()
+alt link up once (valid)
+  W->>B: mark the slot valid
+else no_link or ble_dead (failed)
+  O->>W: POST /api/ota {"action":"rollback"}
+  W->>T: state rebooting
+  T->>B: mark invalid and restart into the previous slot
+end
+```
+`````
+
+Source: `ota.c: cali_ota_request()`, `cali_ota_work()`, `cali_ota_verify_step()`,
+`cali_ota_rollback()`; `cali_ota/ota_esp.c: cali_ota_esp_mark_valid()`; `web.c` `POST /api/ota`.
+
 **Rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`): the new slot boots *pending verify*, and
 the app confirms itself only on a valid verdict (logged as `ota: image valid (<why>)` and an
 `ota_verify` diagnostics event). `device.ota.verify` reads `valid` only once the slot is marked valid
@@ -2281,6 +2334,34 @@ ignition only while the session is ready (`cali_session_ready()`), else unknown.
 Invariants: at most one automatic halt per park; no automatic halt while driving; the two lines are
 never low together; a line is never driven high.
 
+`````{spec} Pi wake on the ignition, halt after parking
+:id: S_FW_PI_SEQ
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
+
+```mermaid
+sequenceDiagram
+participant U as Camper unit
+participant S as Satellite session
+participant P as pi_wake.c (owner tick)
+participant PI as buspi
+U-->>S: 1004 TerminalOneFive 1 or 1202 Enable 1
+S->>P: cali_pw_step(ignition 1), session ready
+P->>PI: GPIO9 low 200 ms (pin 5, GPIO3)
+PI->>PI: boot from halt (WAKE_ON_GPIO=1)
+Note over P: parked since = now (the wake)
+U-->>S: ignition 0
+S->>P: cali_pw_step(ignition 0), parked since = now
+Note over P: link lost, the unit sleeps: ignition unknown, still parked
+P->>P: parked for ph_min minutes (10 min with a low battery)
+P->>PI: GPIO8 low 500 ms (pin 11, GPIO17)
+PI->>PI: gpio-shutdown, KEY_POWER, systemd-logind powers off
+Note over P: halted: no automatic halt until a wake or the ignition 1
+```
+`````
+
+Source: `pi_wake.c: cali_pw_tick()`, `cali_pw_step()`, `cali_pw_pulse()`, `cali_ph_pulse()`;
+`auto_camper_run.c: cali_ac_ignition()`.
+
 ### Pi wake + shutdown wiring
 
 ![Wiring from the CoreS3 Port B to the Pi 4 header: yellow G9 to pin 5, white G8 to pin 11, black GND to pin 6](assets/esp-pi-wiring.svg)
@@ -2868,6 +2949,43 @@ records `lora_ttn` and `lora_dev` every time (`device.lora.setup`).
 Invariants: only a missing `lora_dev` is ever made again, an unusable one never; `error` leaves only
 through `lora forget` (or a key record that becomes readable); no key is ever reported.
 
+`````{spec} LoRa join and the first uplink
+:id: S_FW_LORA_JOIN_SEQ
+:links: R_FW_LORA, R_HUB_BRIDGE
+
+```mermaid
+sequenceDiagram
+participant L as LoRa task
+participant M as RAK3172 module
+participant N as TTN
+participant BR as Bridge (Worker)
+participant H as Hub broker
+L->>M: stored DevEUI, JoinEUI, AppKey (only when they differ)
+L->>L: room in the airtime budget for a join request
+L->>M: AT+JOIN=1:0:8:1
+M-->>L: OK
+M->>N: join request (SF12)
+alt accept within 30 s
+  N-->>M: join accept
+  M-->>L: +EVT:JOINED
+  L->>L: joined, the accept counts as a downlink
+else no accept
+  L->>L: note join failed, wait 60 s doubling to 3600 s, join again
+end
+L->>M: AT+SEND=2:<energy and water frames>
+M->>N: uplink, FPort 2
+M-->>L: +EVT:TX_DONE
+L->>L: airtime charged, uplinks counted
+N->>BR: webhook POST /ttn, X-OC-Secret
+BR->>BR: only the van's device, FPort 2, 3 or 4, seal as dir 3
+BR->>H: retained oc/<van>/lora/2
+BR-->>N: 204
+```
+`````
+
+Source: `cali_lora/lora_esp.c: lora_task()`, `join()`, `apply_keys()`, `send()`;
+`bridge/src/index.js: handle()`.
+
 ## External sensors (`R_FW_SENSORS`)
 
 The requirement `R_FW_SENSORS` lives with the sensor API: see {doc}`firmware-api`.
@@ -2962,6 +3080,45 @@ to the sensors and never to the pairing SM or the session.
   own errors (name already used, bad/mismatched key, list full) show below the box, scrolled into
   view and announced (`aria-live`). While a confirmation or a field is open, the 10 s poll leaves the box alone. The ids in the box are the
   boot-local ids above: after a reboot the box simply shows the fresh ones.
+
+`````{spec} Adding a Victron sensor with its key
+:id: S_FW_SENSOR_ADD_SEQ
+:links: R_FW_SENSORS, R_FW_EXPERIMENTAL
+
+```mermaid
+sequenceDiagram
+actor O as Owner
+participant UI as Sensors box (web UI)
+participant W as Satellite web
+participant SN as cali_sensors (scan)
+participant V as Victron device
+O->>UI: open Satellite settings, sensor switch on
+loop every 10 s while the box is open
+  UI->>W: GET /api/sensors
+  W->>SN: cali_sensors_kick(), a scan window soon
+  V-->>SN: advert 0x02E1, 0x10 0x00, model, readout, iv, key-check byte
+  SN->>SN: a seen row (type, model, rssi), never the MAC
+  W-->>UI: configured, seen, scan
+end
+O->>UI: Add on the seen row, name, key (32 hex)
+UI->>W: POST /api/sensors {"add":id,"alias":"…","key":"…"}
+alt id not seen in 10 min, a bad name or key, the key-check byte differs
+  W-->>UI: 400 unknown_id, bad_alias, bad_key or key_mismatch
+  UI-->>O: the error below the box, the form stays open
+else ok
+  W->>W: sens_list in NVS (the key only there)
+  W-->>UI: 200 the GET body, has_key true
+end
+V-->>SN: next advert
+SN->>SN: AES-128-CTR decrypt, ext record
+UI->>W: GET /api/sensors
+W-->>UI: the readings and their age
+Note over O,UI: a wrong key with the right first byte decodes to garbage: compare with VictronConnect
+```
+`````
+
+Source: `web.c: api_sensors()`, `sensors_parse()`; `cali_sensors_add()`, `cali_sensors_kick()`
+(`cali_core/sensors.c`); `calictl/webui/app.js` Sensors box (`satAsk`, `sensBusy`).
 
 ## UX telemetry (`R_UX_TELEMETRY`)
 
