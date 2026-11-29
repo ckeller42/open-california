@@ -17,10 +17,12 @@
 # Only GitHub runs: `install-script` (sh -n + shellcheck install.sh), `firmware-build` + `firmware-qemu` (ESP-IDF container),
 # `pairing-real-stack` (real BlueZ in a VM, tests/realstack/vm.sh; not a required check), and the
 # push-to-main workflows: docs.yml (the same build + Pages deploy) and screenshots.yml
-# (re-renders docs/screenshots and commits them to main with [skip ci]).
+# (re-renders docs/screenshots and commits them to main with [skip ci]), and images.yml (builds +
+# smoke-tests the oc-linux / oc-docs images on PRs that touch them; publishes them to GHCR from main).
 #
 # `tools/ci.sh docs` runs ci.yml's `docs` job locally in Docker (doxygen + sphinx -W site build;
-# the Mac has no sphinx); not part of the default gate.
+# the Mac has no sphinx); not part of the default gate. `linux` and `docs` pull the GHCR image when
+# its Dockerfile + requirements equal those of the commit it was built from, else build it locally.
 #
 #   tools/ci.sh              # run the local gate (see above for what it does NOT cover)
 #   tools/ci.sh test|cov|firmware|lint|webcheck|typecheck|audit|web-fresh|codec-fresh|doc-offset|needs-trace|linux|docs|screenshots|import-clean|vendor-check
@@ -46,11 +48,12 @@ fi
 
 test_suite() {   # parallel when pytest-xdist is present (tools/ci.sh dev), else serial
   if "$PY" -c 'import xdist' 2>/dev/null; then
-    # --dist loadgroup: the e2e module is one xdist_group (shared daemon + browser) -> single worker.
+    # --dist loadfile: a test file stays on one worker (test_gui.py shares one daemon + browser). Not
+    # loadgroup: with pytest 9 + pytest-xdist 3.8 it ignores xdist_group (tests/test_xdist_groups.py).
     # Tests marked linux_only (the NimBLE host e2e + bond store) need a 32-bit toolchain + a NimBLE
     # build — their own job (firmware-host-e2e / `tools/ci.sh firmware`); the rest of tests/firmware
     # (pure-C SM parity, runner and session fakes) runs here too, on any host with a C compiler.
-    "$PY" -m pytest tests/ -q -n auto --dist loadgroup -m "not linux_only"
+    "$PY" -m pytest tests/ -q -n auto --dist loadfile -m "not linux_only"
   else
     "$PY" -m pytest tests/ -q -m "not linux_only"
   fi
@@ -60,7 +63,7 @@ cov() {   # = test_suite under pytest-cov (CI `test`, 3.13 leg). The floor ([too
           # run and printed as an informational number. Writes coverage.xml + htmlcov/ (calictl/).
           # --cov-fail-under=0: pytest-cov would otherwise apply fail_under to calictl+tools combined.
   rm -f .coverage .coverage.*
-  "$PY" -m pytest tests/ -q -n auto --dist loadgroup -m "not linux_only" \
+  "$PY" -m pytest tests/ -q -n auto --dist loadfile -m "not linux_only" \
     --cov=calictl --cov=tools --cov-report= --cov-fail-under=0
   echo "tools/ coverage (informational, not gated): $("$PY" -m coverage report --include='tools/*' --format=total --fail-under=0)%"
   "$PY" -m coverage xml -q --include='calictl/*' --fail-under=0 -o coverage.xml
@@ -83,7 +86,8 @@ firmware() {   # CI's firmware-host-e2e job: all of tests/firmware, incl. the li
     [ -f "$f" ] || { echo "firmware: expected test file missing: $f" >&2; exit 1; }
   done
   local out status=0
-  out=$(CALI_REQUIRE_CHROMIUM=1 "$PY" -m pytest tests/firmware -v -rs 2>&1) || status=$?
+  # 4 xdist workers, each test file whole on one worker (build_host() locks the shared firmware/host build).
+  out=$(CALI_REQUIRE_CHROMIUM=1 "$PY" -m pytest tests/firmware -v -rs -n 4 --dist loadfile 2>&1) || status=$?
   printf '%s\n' "$out"
   [ $status -eq 0 ] || exit $status
   # test_qemu_boot.py is a separate tier (gated on CALI_QEMU=1, its own CI job firmware-qemu) and
@@ -109,24 +113,39 @@ vendor_check() {   # whole tracked tree: vendor paths, the real vehicle MAC, VIN
   "$PY" tools/check_vendor_material.py --all
   echo "no vendor material, vehicle MAC, or VIN committed"
 }
+oc_image() {   # oc_image NAME PLATFORM DOCKERFILE INPUTS...: tag NAME from the GHCR image images.yml publishes
+               # (amd64 only) when the Dockerfile + inputs here equal those of the commit the image was built
+               # from (its org.opencontainers.image.revision label), else build it locally as before.
+               # Empty PLATFORM = native build; the amd64 pull is then tried only on an x86_64 host.
+  local name=$1 platform=$2 file=$3; shift 3
+  local ghcr=ghcr.io/ckeller42/open-california/$name:latest
+  local rev=
+  if { [ -n "$platform" ] || [ "$(uname -m)" = x86_64 ]; } && docker pull -q --platform linux/amd64 "$ghcr" >/dev/null 2>&1; then
+    rev=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ghcr" 2>/dev/null)
+  fi
+  if [ -n "$rev" ] && git diff --quiet "$rev" -- "$file" "$@" 2>/dev/null; then
+    docker tag "$ghcr" "$name"
+  else
+    tar -c "$file" "$@" | docker build -q ${platform:+--platform "$platform"} -t "$name" -f "$file" - >/dev/null
+  fi
+}
 linux() {   # CI's C toolchain (tools/docker/linux.Dockerfile: Linux amd64, gcc + -m32 multilib) via Docker:
             # the gcc -Werror builds Apple clang lets through. Default: every test that compiles C
             # (tests/firmware without the host tier, the csrc parity); args replace the pytest args,
             # e.g. `tools/ci.sh linux tests/firmware/test_diag.py`. The image builds once (~2 min), then
             # a run takes ~30 s under emulation on Apple Silicon.
   command -v docker >/dev/null || { echo "linux: needs Docker" >&2; exit 1; }
-  tar -c tools/docker/linux.Dockerfile requirements-dev.txt \
-    | docker build -q --platform linux/amd64 -t oc-linux -f tools/docker/linux.Dockerfile - >/dev/null
+  oc_image oc-linux linux/amd64 tools/docker/linux.Dockerfile requirements-dev.txt
   local run=(docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$PWD":/w -w /w oc-linux
     python3 -m pytest -q -p no:cacheprovider)
   if [ $# -gt 0 ]; then "${run[@]}" "$@"; return; fi
-  "${run[@]}" -n auto -m "not linux_only" tests/firmware tests/test_codec_parity.py tests/test_ports_parity.py
+  "${run[@]}" -n auto --dist loadfile -m "not linux_only" tests/firmware tests/test_codec_parity.py tests/test_ports_parity.py
   "${run[@]}" -m linux_only tests/firmware/test_control_parity.py tests/firmware/test_thermostat_parity.py   # their -m32 legs (no NimBLE needed)
 }
 docs() {   # ci.yml's `docs` job in Docker (image oc-docs = docs/Dockerfile: doxygen + sphinx + breathe):
            # doxygen firmware/Doxyfile, then the -W site build. Ends with `site -> docs/_build/site`.
   command -v docker >/dev/null || { echo "docs: needs Docker" >&2; exit 1; }
-  tar -c docs/Dockerfile docs/requirements.txt | docker build -q -t oc-docs -f docs/Dockerfile - >/dev/null
+  oc_image oc-docs '' docs/Dockerfile docs/requirements.txt
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e OC_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)" \
     -v "$PWD":/w -w /w oc-docs \
     sh -c 'doxygen --version && sh docs/build_site.sh docs/_build/site'

@@ -50,7 +50,11 @@ apt_step 120 "apt-get update" update
 KVER=$(apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9].*-generic\)$/\1/p')
 [ -n "$KVER" ] || { echo "::error::no kernel version from linux-image-generic"; exit 1; }
 echo "guest kernel: $KVER"
-PKGS=(bluez dbus qemu-system-x86 "linux-image-$KVER" "linux-modules-extra-$KVER")
+# Bluetooth (bluetooth.ko, hci_vhci.ko) is in linux-modules-extra-$KVER up to Ubuntu 24.04; from
+# 26.04 (the runner image since November 2026) that package is gone and linux-modules-$KVER has it.
+MODS="linux-modules-extra-$KVER"
+apt-cache show "$MODS" >/dev/null 2>&1 || MODS="linux-modules-$KVER"
+PKGS=(bluez dbus qemu-system-x86 "linux-image-$KVER" "$MODS")
 # ~/debs: the .deb files the workflow restored from its cache. apt reuses each one whose version
 # still matches and downloads only the rest; autoclean drops versions the index no longer has, so
 # the saved set does not grow. The workflow saves it under a key that names the set.

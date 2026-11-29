@@ -49,6 +49,7 @@ bench against the mock unit. The dated rows are in the
 ```mermaid
 flowchart LR
   H["Host tier<br/>NimBLE Linux port + Bumble fake unit + scripted fake WiFi"] --> HP(("pairing, session, SNAP decode,<br/>heartbeat, reconnect, control path + write allow-list,<br/>WiFi setup flow, recovery page, API and live UI"))
+  S["Sim tier<br/>real ESP-only drivers, virtual clock, Python device fakes"] --> SP(("RAK3172 join, uplinks, refusal retry,<br/>latched module + bus power cycle,<br/>watchdog + liveness probe, AW9523 absent,<br/>bus steady on, AXP2101 battery, supply dip, rejoin"))
   Q["QEMU tier<br/>real esp32s3 image, no radio"] --> QP(("boot, console protocol,<br/>NVS bond store survives reboot,<br/>no-WiFi-driver path"))
   B["Board tier<br/>CoreS3 on the bench, mock unit"] --> BP(("the real radio stack end to end,<br/>status screen states, control path vs the mock"))
 ```
@@ -61,7 +62,10 @@ are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 | **Host + Bumble** (CI `firmware-host-e2e`) | The firmware's C code — pairing runner, session, console — driving the **real upstream NimBLE host stack** (Linux port) over HCI-over-TCP against a Bumble virtual controller linked to the repo's fake unit (`tools/fake_unit_peripheral.py`). Proves pairing (KEYBOARD_ONLY + MITM + SC), bond persistence and reconnect, the full `SNAP` read-all against `calictl.protocol.decode`, the 1003 heartbeat, notification push, link-drop recovery, and that the unit sees no control write while no command is sent. The control path (`tests/firmware/test_control_e2e.py`): every app-recorded cooler/camping/lighting/air-heater/energy action sent through `POST /api/command` reaches the fake unit byte-exact, with the lighting commit ≥ 300 ms after its frame; the app's wake-up edits too, the REQUEST_CONFIG pull included; the console `set` too. Roof, stairs, a wake-up without the page's clock and unknown commands write nothing, and a roof, `1003`, wrong-length or empty frame handed straight to the transport write is refused (the allow-list choke point). `403` over the setup hotspot, `409` while a command runs, an ATT refusal is `502` with no commit, the heartbeat keeps ticking through commands. | Nothing about the real esp-nimble port or a real radio: this is upstream NimBLE 1.10 on Linux, not the ESP-IDF-vendored esp-nimble 1.6-based stack (gap documented in `firmware/README.md` Pins). | `firmware/host/fetch_nimble.sh && make -C firmware/host cali-host && python -m pytest tests/firmware -v` (Linux only, needs a 32-bit toolchain — see `firmware/README.md` "Host build notes" for the Docker recipe on macOS) |
 | **QEMU boot** (CI `firmware-qemu`) | The **real ESP-IDF image** (compiled for the esp32s3) boots in Espressif's QEMU: the console line protocol on the no-controller path, and the NVS-backed bond store (`cali_kv_*`) surviving a reboot, including a CRC-broken record recovering as "unpaired" instead of crashing. | Bluetooth. QEMU's esp32s3 machine has no radio and no BT low-power clock, so `esp_bt_controller_init` asserts (a reboot loop) instead of returning an error. The QEMU probe build (`CONFIG_CALI_QEMU_PROBE`) therefore skips `nimble_port_init()` and runs the no-controller fallback (`LOG ble: controller unavailable`, the console still answers) — the path a board takes when its radio fails to init. | `docker run --rm -v "$PWD":/project -w /project/firmware espressif/idf:v6.1 bash -c '. $IDF_PATH/export.sh >/dev/null && idf.py -B build-qemu -D SDKCONFIG=build-qemu/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;qemu/sdkconfig.qemu" build && cd /project && pip install -q pytest && CALI_QEMU=1 python -m pytest tests/firmware/test_qemu_boot.py -v'` |
 | **Host web e2e** (CI `firmware-host-e2e`, `tests/firmware/test_web_e2e.py`) | `cali-host --http PORT --fake-wifi SCRIPT`: the WiFi runner, captive DNS and web endpoints on the same 100 ms tick as the BLE session, over `net_host.c` (POSIX sockets on 127.0.0.1 + a scripted fake WiFi radio) and the Bumble fake unit. Proves the setup flow (fresh boot -> setup mode -> POST credentials -> station), a wrong password falling back to setup with the credentials cleared, a failed replacement while online returning to the old network (`reverted`) and a good one moving, an online `GET /api/wifi` scanning once per interval and not while BLE pairs, saved credentials reconnecting after a restart + `DELETE /api/wifi`, `/api/state` equal to the console's `SNAP` after pairing, a WiFi loss leaving the BLE link and heartbeat alone, the page rendering in Chromium (EN + DE), the setup flow clicked in Chromium (a wrong password shows the wrong-password text, the right one the `http://calictl-esp.local` link; EN + DE), and the pairing wizard over `/api/pairing` in station mode and over the setup hotspot (`test_pairing_web_e2e.py`: wrong passcode, pairing screen closed, stale bond, `409 busy`, clicked in Chromium EN + DE). | The real esp_wifi/lwIP/mdns stack, a real phone's captive-portal detection, radio coexistence — the fake WiFi only replays the script's outcomes. | `tools/ci.sh firmware` (Linux; on a Mac see `firmware/README.md` "Host build" for the Docker recipe) |
+| **QEMU OTA** (CI `firmware-qemu`, `tests/firmware/test_qemu_ota.py`) | The real image's OTA path end to end: the probe build brings up QEMU's Ethernet (`CONFIG_CALI_QEMU_ETH`, open_eth with DHCP from QEMU's user network) and fetches from a local fake release server (`CONFIG_CALI_OTA_URL_FMT`, plain HTTP) the `manifest.json` and `cali_fw.bin` of the esp-stable layout. `ota install` downloads into ota_1, checks the SHA-256 read back from flash, switches the boot slot and restarts; the bootloader boots ota_1 pending verify, and `ota invalid` rolls back to ota_0. An image whose SHA-256 is not the manifest's is refused (`ota: error checksum`) and never boots. | The image's own "valid" verdict (it needs the camper link: QEMU has no BLE), TLS and GitHub's redirect to the asset host (plain HTTP to the local server), WiFi. | The QEMU command above, with `tests/firmware/test_qemu_ota.py` |
 | **QEMU no-WiFi-driver** (CI `firmware-qemu`, `test_qemu_boot.py::test_no_wifi_driver_boots_and_serves_nothing`) | The QEMU image is built with `CONFIG_CALI_WIFI=n` (no esp_wifi call compiled in): it logs `LOG wifi: driver unavailable` once, keeps WiFi off (`status` has no `wifi` member, `wifi status` -> `LOG wifi: not enabled`), listens on nothing, and does not reboot — the same path a board takes when `esp_wifi_init`/`esp_wifi_start` fails. | Anything about a working WiFi driver (QEMU's esp32s3 has no WiFi). | The QEMU command above |
+| **Sim** (CI `firmware-sim`, `tests/firmware/test_lora_esp_sim.py`) | ESP-only driver code that the other CI tiers only compile, **executed**: `lora-sim` builds the real `cali_lora/lora_esp.c` (unchanged) and cali_core's `lora.c` for Linux over a FreeRTOS on a virtual clock and UART/GPIO/I2C/board-package shims. Both come from **coresim** (`sim/`, its own package with its own tests, [sim/README.md](https://github.com/ckeller42/open-california/blob/main/sim/README.md)): its Python fakes answer every pin, UART line and I2C write in lockstep, and `tests/firmware/esp_sim.py` adapts them to the satellite. The fakes are strict (an AT command or register they do not model fails the test) and are checked against real captures of the van's AT traffic: a RAK3172 (the AT commands the driver uses, `+EVT` events, `AT_BUSY_ERROR`, a join accept that never comes, the *latched silent* state that only the bus step 0/0 -> 1/1 with TX and RST released clears) an AW9523 register file whose bus bits power the module, and an AXP2101 (VBUS, battery present, charge state, mV, percent) read by display.c's own battery code (`cali_display/axp2101_read.h`). Proves the join and the first uplinks on ports 2/3/4, one retry 120 s after a refused send (ports 3/4 go with it, a second refusal waits the normal interval), the join backoff when no accept comes, RST not helping a latched module and the bus power cycle curing it (at boot, and within minutes through the liveness probe and the watchdog when it latches while joined), the energy round right after a rejoin, no abort and a log line when the AW9523 does not answer, the bus power staying on (1/1) on USB and on the battery, `device.battery` from the AXP2101 registers (unknown when the AXP2101 or the AW9523 does not answer the display's probe), and a supply dip that leaves the module powered and joined. Hours of virtual time run in seconds, and every run repeats exactly. | The real IDF drivers and the board package: coresim's shims re-implement the UART driver, the GPIO calls and the AW9523 driver's register writes (`sim/shims/sim_hw.c`), so a bug inside them, the I2C timing and the real `BSP_ERROR_CHECK` abort paths stay untested; no LoRa radio. Next stages: OTA in QEMU, the full LoRa chain, the screen, the display-wake sensors and the SD card. | `pip install -e sim && firmware/host/fetch_nimble.sh && make -C firmware/host lora-sim && python -m pytest sim/tests tests/firmware/test_lora_esp_sim.py -v` (Linux, 32-bit toolchain) |
+| **HIL** (bench, not CI: `tools/esplab/hil.sh` on odelly) | The scenarios of `tests/firmware/test_lora_scenarios.py` on a spare CoreS3 with a RAK3172 module (the same steps the sim runs in CI): the RX settings readable, the liveness probe, and with the owner present a real join with uplinks. Each run is repeated on the sim, and the differences of the AT transcripts are written as "fake drift" reports, so the fakes can be corrected from the real module. | The van: a different place, supply and radio environment. The faults that cannot be made on purpose (a latch, a missing AW9523) stay sim-only. | `HIL_PORT=/dev/serial/by-id/usb-Espressif_... tools/esplab/hil.sh identify` (the session checklist: [sim/README.md](https://github.com/ckeller42/open-california/blob/main/sim/README.md#hil-session)) |
 | **Board** (bench, not CI) | The real CoreS3 on a Linux bench against the mock camper unit (`tools/applab/fake_unit_ble.py` on a USB BLE dongle) and a second WiFi stick: flashing from `flasher_args.json`, the USB-Serial/JTAG console, esp-nimble passkey pairing + reconnect by bond, the setup hotspot -> `POST /api/wifi` -> station join, and the spec's seven status-display states (setup, joining, online, pairing, connected, stale, link lost) + dimming by remote `screenshot` (`tools/esplab_display_walk.sh`). **The control path:** `tools/esplab_control_walk.py --url http://calictl-esp.local --fifo … --record …` against the mock unit — every app-recorded action byte-exact at the mock, the app's wake-up edits and a wake-up card edit from Chromium included; the roof refused with no `1401`; console `set`; `403 setup_mode` over the real setup hotspot; the heartbeat through commands; the 30 s water re-read; a fridge toggle from the UI in Chromium. **The pairing wizard:** unpair/reset, pair in station mode and over the setup hotspot's `/app`, a wrong passcode retried, `403` for a control write over the hotspot. **Probe before replace:** *Connect now* with the unit's pairing screen closed keeps the working bond (no passkey, `SNAP` flows); after the unit forgot its bonds a passkey re-pair bonds afresh; with the unit gone the bond is kept and the satellite reconnects on its own once it is back. BOARD rows in the [evidence ledger](business-logic/evidence-ledger.md). | The real camper unit (the bench has only the mock; the van's DEVICE rows cover the real unit), a phone's captive portal, the van's radio environment, the water *stale push then correct read* ordering (not stageable with the mock's console; session-fake tier only). | `tools/esplab_display_walk.sh` on the bench (header lists its env); `firmware/README.md` "Status display" |
 | **Pure-C unit tests** (in the normal `test`/`pytest` job, no BLE) | The pairing state machine (`pairing_sm.c`) replays the same golden vectors as `calictl.pairing`; the runner and the session+console compile and run against scripted fake transports on any host with a C compiler (macOS included). The network pieces too: the WiFi SM replays `tests/vectors/wifi_sm.json` from its Python twin (`tools/wifi_sm_ref.py`), the HTTP core (`http_core.c`), captive DNS (`captive_dns.c`), web handlers (`web.c`, incl. `POST /api/command` against a fake sequencer), JSON writer and the host `cali_net` (`net_host.c`) each run under a small C driver, and the WiFi runner runs next to the BLE session in `test_session_fake.py`. The control twin (`control.c`) replays every vector of `tests/vectors/control.json` byte for byte and its allow-list is scanned exhaustively (`test_control_parity.py`; the Linux host tier repeats both with an i686 `-m32` build, the ESP32-S3's 32-bit `long`); the sequencer (`control_run.c`) runs against the scripted transport in `test_session_fake.py` (arming, one at a time, ATT error, link drop, late ACK, interleaved heartbeat/notify, the follow delay). | Real NimBLE call sequencing (that's the host tier's job); real sockets under load; any radio. | `python -m pytest tests/firmware/test_pairing_sm_parity.py tests/firmware/test_runner_fake.py tests/firmware/test_session_fake.py tests/firmware/test_wifi_sm_parity.py tests/firmware/test_http_core.py tests/firmware/test_captive_dns.py tests/firmware/test_web_handlers.py tests/firmware/test_json.py tests/firmware/test_net_host.py tests/firmware/test_control_parity.py -v` |
 
@@ -72,14 +76,35 @@ are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 | `test` (the normal matrix) | `tests/firmware`'s pure-C tests (pairing + WiFi SM parity, runner fake, session fake incl. the control sequencer, HTTP core, captive DNS, web handlers incl. `POST /api/command`, JSON, host `cali_net`, the control twin's vector parity + allow-list scan) via `-m "not linux_only"` — no BLE, runs on every Python version; plus the control vectors' freshness (`tests/test_control_vectors.py`) and the satellite UI e2e over a stub (`tests/e2e/test_satellite.py`) |
 | `codec-parity` | `gen_c_dict` / `gen_codec_vectors` / `gen_control_vectors --check` and the C parity modules (`test_control_parity.py` among them) with `gcc` |
 | `firmware-host-e2e` | The NimBLE-Linux + Bumble end-to-end tier, incl. the WiFi/web e2e, the control path (`test_control_e2e.py`) and the page in Chromium with a live fridge toggle reaching the fake unit (`tools/ci.sh firmware`) |
-| `firmware-build` | Compiles the release esp32s3 image against ESP-IDF's real esp-nimble; uploads the flashable images |
-| `firmware-release` | Push to `main` only: uploads `cali_fw.bin` + `manifest.json` to the `esp-latest` prerelease (the `latest` OTA channel, `R_FW_OTA`; the `stable` channel's `esp-stable` release comes from the separate `esp-stable.yml`, run by `promote_stable.sh`), plus the first-flash `cali_fw_full.bin` and `cali_fw.elf` (symbols for a panic backtrace, `R_FW_PANIC_CAPTURE`); with `coverage-badge` the only ci.yml jobs with `contents: write` (`esp-stable.yml`'s job has it too) |
-| `firmware-qemu` | Builds the QEMU-probe variant (no WiFi driver) and boots it in QEMU |
+| `firmware-sim` | The simulated-hardware tier: `lora_esp.c` and display.c's AXP2101 read against the fake RAK3172, AW9523 and AXP2101 (`tests/firmware/test_lora_esp_sim.py`); fails when a test is skipped |
+| `firmware-build` | Compiles the release esp32s3 image against ESP-IDF's real esp-nimble, checks the build output (`tools/check_fw_build.py`, below); uploads the flashable images |
+| `firmware-release` | Push to `main` only, after `firmware-build` **and** `firmware-qemu` passed: uploads `cali_fw.bin` + `manifest.json` to the `esp-latest` prerelease (the `latest` OTA channel, `R_FW_OTA`; the `stable` channel's `esp-stable` release comes from the separate `esp-stable.yml`, run by `promote_stable.sh`), plus the first-flash `cali_fw_full.bin` and `cali_fw.elf` (symbols for a panic backtrace, `R_FW_PANIC_CAPTURE`); with `coverage-badge` the only ci.yml jobs with `contents: write` (`esp-stable.yml`'s job has it too) |
+| `firmware-qemu` | Builds the QEMU-probe variant (no WiFi driver) and boots it in QEMU, including the bootloader rollback of an unconfirmed OTA image (`test_unconfirmed_ota_image_rolls_back_on_reset`) and the OTA install end to end from a local release server (`test_qemu_ota.py`) |
 
 `firmware-build` (container `espressif/idf:v6.1`, uploads the images + `flasher_args.json`) does
 not run the image anywhere. It proves that `cali_core` + `cali_ble_nimble` (unchanged from the host
 build) compile clean against ESP-IDF's real esp-nimble under the host's `-Wall -Wextra -Werror`
 strictness.
+
+After the build, `tools/check_fw_build.py build --sha "$GITHUB_SHA"` checks what a flash or an OTA
+would write, and fails the job on any of these:
+
+| Check | The failure it stops |
+|---|---|
+| Every line of `sdkconfig.defaults` holds in the resolved config (`build/config/sdkconfig.json`), and rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`) is on | An option that an IDF or component update renamed or that a dependency forces off: `idf.py` drops it with only a warning. Locally also a stale `firmware/sdkconfig`, which wins over the defaults. |
+| The built `partition-table.bin` equals `partitions.csv` | A table that differs from the one the docs and the tests describe. |
+| `flasher_args.json`: the flash size holds the table, the bootloader and the checked table sit at 0x0 and 0x8000, otadata and the app at the `otadata` and `ota_0` offsets, no image overlaps `nvs` or `phy_init`, no `--erase-all` | A USB flash (`flash.sh`, `flash_ci.sh`) that erases the bonds and WiFi credentials, or that leaves an old otadata pointing at the other slot. |
+| `cali_fw.bin` uses at most 90 % of its OTA slot | An image that the next OTA cannot install. |
+| The image's version (`esp_app_desc_t`) is the commit's sha prefix, not `-dirty` | An OTA check that never reads `up_to_date`. |
+
+Locally, after the podman build: `python3 tools/check_fw_build.py firmware/build` (leave out `--sha`:
+the worktree's git is not in the container, so the version reads `unknown`).
+`tests/test_fw_flash_safety.py` (the normal `test` job, no ESP-IDF) guards the committed files: the
+partition table is the field layout (an OTA never rewrites the table or the bootloader, so a board
+keeps those of its last USB flash), the docs' partition table matches it, `sdkconfig.defaults` keeps
+rollback, the custom table and 16 MB flash, `firmware/sdkconfig` is not tracked, every
+`idf_component.yml` pin is exact and equal across components, and `firmware-release` waits for
+`firmware-qemu`.
 
 ## Console line protocol
 
@@ -92,7 +117,7 @@ the QEMU image) — `firmware/components/cali_core/include/cali_console.h`:
   <psk>`, `wifi status`, `wifi forget`, `wifi scan` (see [the network section](#network-wifi-setup-and-the-web-ui);
   `LOG wifi: not enabled` while WiFi is off), the sensor probe `sensors [on|off|add …|remove …]`
   ([External sensors](#external-sensors-r_fw_sensors)), the LoRa commands `lora on|off|status|forget` (`forget` erases every LoRa key and switches LoRa off, as `POST /api/lora` does without the confirm; `status` adds the setup state by the same names as `device.lora.setup`, never a key) and
-  `lora keys <deveui> <joineui> <appkey>` (hex; stored in NVS, never printed;
+  `lora keys <deveui> <joineui> <appkey>` (hex; stored in NVS, never printed), `lora at <setting>[,<setting>...]` (reads module settings for a diagnosis, one after the other, also during a failing join's backoff wait; one comma-separated list of up to 96 characters without spaces (a second word is refused: `lora: at: one list, no spaces`), refused whole when one name is not readable: `RX1DL`, `RX2DL`, `RX2DR`, `RX2FQ`, `JN1DL`, `JN2DL`, `BAND`, `CLASS`, `ADR`, `DR`, `NWM`, `NJM`, `NJS`, `CFM`, never a key; both directions appear as `lora: >>` / `lora: <<`), `i2c dump 0x58|0x34` (board only: reads a fixed list of AW9523 or AXP2101 registers, one `LOG i2c: 0x<addr> reg 0x<reg> = 0x<val>` line each, after a probe; never a write, never another address;
   [LoRaWAN telemetry](#lorawan-telemetry-r_fw_lora)), and `set <function> <what> [value]` — a control
   command in calictl's `set` vocabulary (`set cooler power on`, `set lighting kitchen 5`,
   `set lighting save_profile 3 amber`; the value is the rest of the line, `""` when absent), see
@@ -524,13 +549,13 @@ replies for a client that sends `Accept-Encoding: gzip` (`Vary: Accept-Encoding`
 | `GET /manifest.webmanifest`, `/sw.js`, `/apple-touch-icon.png`, `/icon-192.png`, `/maskable-icon-192.png`, `/favicon.ico`, `/favicon-32x32.png`, `/favicon-16x16.png` | 200 in **every** WiFi mode, the manifest `Cache-Control: no-cache`, the icons `max-age=86400` (never `immutable`: their URLs never change), each with an `ETag` — the home-screen files the UI bundle links (`application/manifest+json`, `image/png`, `image/x-icon`): `firmware/web/pwa_assets_gen.h`, generated by `tools/gen_c_dict.py` (`pwa_assets`) from the same `calictl/webui/` files buspi serves. The icons are byte-for-byte; the manifest is derived — only the icons served here (no 512 px, flash) and `start_url` `/app`, the UI in every mode. About 70 KB of flash, outside the bundle's `WEB_APP_GZ_MAX`. Plus `/sw.js` (`text/javascript`, `no-cache`), the offline shell's service worker, registered only on HTTPS (`R_UI_PWA_OFFLINE`). |
 | `GET /api/pairing` | 200 calictl's `pairing_snapshot()`: `{"state","attempts","error","address","radio_busy":false}` — the console `STATE` members (one emitter, `cali_snapshot_pairing`); `address` = the bonded identity while bonded, or idle/error with a stored bond. |
 | `POST /api/pairing` | calictl's wizard request `{"action":"start"\|"passkey"\|"cancel"\|"reset","value":"<6 digits>","confirm":true}`, in **every** WiFi mode (connection management, not a control write). web.py's checks in its order, calictl's error bodies `{"error":<code>}`: 400 `bad_json` (the fixed-shape parser: unknown keys, a non-string `action`, a non-bool `confirm`), 400 `bad_action`, 400 `confirm_required` (reset without `confirm:true`), 400 `bad_passkey` (not a 6-digit **string**), then 409 `busy` for `start`/`reset` while a control command is pending (the single link is in use). Then the runner — `start` = console `pair` (idempotent: ignored unless idle/error), `passkey` = `passkey N` (ignored unless waiting), `cancel` (only while a flow runs, scanning … verifying; otherwise a no-op, so a stale cancel never drops a bonded link), `reset` = `forget` (drops the bond) — and 200 with the post-action snapshot. Deliberate differences from calictl: Content-Type is not checked (calictl: 415), unknown keys / a non-string `action` / a non-bool `confirm` are `bad_json`, a `cancel` outside a flow changes nothing. |
-| `GET /api/state` | 200 JSON `{"fn","device"}` — `fn` = the `SNAP` object (every function the session holds a frame for, `codec_decode`d, `CODEC_CHARS` order); `device` = `pairing {state,address}`, `link {up,ready,rest,rest_next_s,last_snap_age_ms}` (`ready` = commands are accepted: the read pass is done and the heartbeat armed; `rest` = the power-save rest, `rest_next_s` = seconds to its next probe or `null`, `R_FW_BLE_REST`), `wifi {mode,ssid,ip,rssi,ap_ssid}`, `setup {pending}` (the first-time setup is not finished; `POST /api/setup` ends it), `control {writes}` (`POST /api/command` accepted: station mode), `uptime_ms`, `fw`, `ota {state,available_sha,progress_pct,error,channel,verify}` (`R_FW_OTA`; `channel` `stable`/`latest`; `verify` `pending`/`valid`/`failed`, the verdict on a freshly installed image, [Rollback](#firmware-update-from-github-r_fw_ota)), `time {source,synced,boot}` (`R_FW_TIME`), `sd {state,total_mb,free_mb,dropped}` (`R_FW_SD_LOG`), `battery {pct,mv,usb,charging,runtime_min}` (`R_FW_BATTERY`; each `null` when unknown — host, QEMU), `auto_camper {enabled,state}` (`R_FW_AUTO_CAMPER`; `state` `idle`/`armed`/`restoring`), `thermostat {mode,target,t_ref,level,reason}` (`R_FW_THERMOSTAT_API`; only while a reference thermometer is selected; `mode` `OFF`/`AUTO`/`DEGRADED`/`STOPPING`/`WAITING`, `target` and `t_ref` in centi-degrees C, `level` the heater level, each `null` when unknown, `reason` the last step's reason code), `pi_wake {enabled,last_s,reason,halt_after_min,halt_soc_pct,halt_in_s,halted,halt_last_s,halt_reason,batt_low}` (`R_FW_PI_WAKE`, `R_FW_PI_HALT`; `last_s` = seconds since the last wake pulse, `reason` `ignition`/`manual`, both `null` before the first; `halt_in_s` = seconds until the automatic halt, `null` while driving, halted or with no limit; `halt_last_s`/`halt_reason` (`timer`/`battery`/`manual`) `null` before the first halt; `batt_low` = the battery guard's reading), `ble {mode,exp,idle_min,rest_poll_min}` (`R_FW_BLE_MODE`, `R_FW_BLE_EXP`, `R_FW_BLE_IDLE`, `R_FW_BLE_REST`; `mode` `hold`/`quiet`/`off`, `exp` `null` or `{on,phase_min,from,to,phase,remaining_ms}` — `phase`/`remaining_ms` `null` between phases; every `GET /api/state` counts as a viewer and holds the experiment, [BLE modes](#ble-modes-r_fw_ble_mode)), `display {state,brightness_pct,sensor,auto,prox_wake,motion_wake,min,max,offset}` (`R_FW_DISPLAY_WAKE`; the live members `null` without a screen — host build, QEMU), `ux {enabled}` (the "Send usage data" switch, [UX telemetry](#ux-telemetry-r_ux_telemetry)), `experimental {sensors,lora}` (the sensor track switch, [Sensor switch](#sensor-switch-r_fw_experimental), and the LoRa switch, [LoRaWAN telemetry](#lorawan-telemetry-r_fw_lora)), `energy {boot,solar_wh,load_wh,batt_net_wh,load_a}` ([Energy counters](#energy-counters-r_fw_energy_counters)), `lora {module,joined,at_unanswered,sf,last_s,airtime_ms_24h,airtime_charged_ms_24h,unconfirmed_sends,downlinks_24h,uplinks,note,setup,has_ttn_keys,dev_eui}` **only while** `exp_lora` is on (`last_s` = seconds since the last uplink the module CONFIRMED with `+EVT:TX_DONE`; `airtime_ms_24h` counts only those, `airtime_charged_ms_24h` also what the budget charged without a confirmation; `setup` `none`/`keys_made`/`joined`/`ttn_keys`/`error` (`error` = `lora_dev` or `lora_ttn` could not be read or is unusable — corrupt, wrong size, or a `lora_ttn` the repair QR cannot show; only a missing `lora_dev` is ever regenerated), `has_ttn_keys`, `dev_eui` = the 16-hex DevEUI or `null`; no key is ever reported, `R_FW_LORA_SETUP`), `water_held` (`fn.water` is the held last-plausible reading), `water_held_age_ms` (only while held and the baseline was measured on this boot — an NVS-restored one has no time; the UI shows "🕒 measured 2 h ago"). Top-level `ext {<alias>:{type,<fields…>,age_s}}` (`type` first: `govee` / `victron_mppt` / `victron_battery`) (`R_FW_SENSORS`, [External sensors](#external-sensors-r_fw_sensors)) **only while** `exp_sensors` is on — off, the key is absent. **`?diag=1`** adds the diagnostics the page never shows by default ([Diagnostics on request](#diagnostics-on-request-r_fw_state_diag)): top-level `t` (= `uptime_ms`), `time.up` (the log's `up` now), `sd.last_seq`, `res {heap_free_kb,heap_min_kb,psram_free_kb,cpu_pct}` ([Device resources](#device-resources-deviceres)), `ble.probing` and `ble.unit_adv_seen_ms_ago` (ms since a sensor window last saw the bonded unit's own advert, `null` before the first sighting of the boot — the live check of the sleep indicator, no address), `display.lux`/`prox`/`motion` (the raw sensors; `motion` = the accel change in mg, `null` without a BMI270 reading) and `display.dfs`/`pm` (the live `esp_pm` config read each time — `true` when min < max, `pm` `"40-240"` MHz — `null` without PM: host, a build without `CONFIG_PM_ENABLE`). Built whole in one handler call into the `NET_JSON_MAX` (8192 B) buffer (a full 14-function snapshot is ~4.5 KB); overflow -> 500 + `LOG http: overflow`. |
+| `GET /api/state` | 200 JSON `{"fn","device"}` — `fn` = the `SNAP` object (every function the session holds a frame for, `codec_decode`d, `CODEC_CHARS` order); `device` = `pairing {state,address}`, `link {up,ready,rest,rest_next_s,last_snap_age_ms}` (`ready` = commands are accepted: the read pass is done and the heartbeat armed; `rest` = the power-save rest, `rest_next_s` = seconds to its next probe or `null`, `R_FW_BLE_REST`), `wifi {mode,ssid,ip,rssi,ap_ssid}`, `setup {pending}` (the first-time setup is not finished; `POST /api/setup` ends it), `control {writes}` (`POST /api/command` accepted: station mode), `uptime_ms`, `fw`, `ota {state,available_sha,progress_pct,error,channel,verify}` (`R_FW_OTA`; `channel` `stable`/`latest`; `verify` `pending`/`valid`/`failed`, the verdict on a freshly installed image, [Rollback](#firmware-update-from-github-r_fw_ota)), `time {source,synced,boot}` (`R_FW_TIME`), `sd {state,total_mb,free_mb,dropped}` (`R_FW_SD_LOG`), `flog {state,total_kb,free_kb}` (`R_FW_FLASH_LOG`; `state` `none`/`error`/`idle`/`ok`, the sizes `null` unless `idle`/`ok`, [Flash log](#flash-log-r_fw_flash_log)), `battery {pct,mv,usb,charging,runtime_min}` (`R_FW_BATTERY`; each `null` when unknown — host, QEMU), `auto_camper {enabled,state}` (`R_FW_AUTO_CAMPER`; `state` `idle`/`armed`/`restoring`), `thermostat {mode,target,t_ref,level,reason}` (`R_FW_THERMOSTAT_API`; only while a reference thermometer is selected; `mode` `OFF`/`AUTO`/`DEGRADED`/`STOPPING`/`WAITING`, `target` and `t_ref` in centi-degrees C, `level` the heater level, each `null` when unknown, `reason` the last step's reason code), `pi_wake {enabled,last_s,reason,halt_after_min,halt_soc_pct,halt_in_s,halted,halt_last_s,halt_reason,batt_low}` (`R_FW_PI_WAKE`, `R_FW_PI_HALT`; `last_s` = seconds since the last wake pulse, `reason` `ignition`/`manual`, both `null` before the first; `halt_in_s` = seconds until the automatic halt, `null` while driving, halted or with no limit; `halt_last_s`/`halt_reason` (`timer`/`battery`/`manual`) `null` before the first halt; `batt_low` = the battery guard's reading), `ble {mode,exp,idle_min,rest_poll_min}` (`R_FW_BLE_MODE`, `R_FW_BLE_EXP`, `R_FW_BLE_IDLE`, `R_FW_BLE_REST`; `mode` `hold`/`quiet`/`off`, `exp` `null` or `{on,phase_min,from,to,phase,remaining_ms}` — `phase`/`remaining_ms` `null` between phases; every `GET /api/state` counts as a viewer and holds the experiment, [BLE modes](#ble-modes-r_fw_ble_mode)), `display {state,brightness_pct,sensor,auto,prox_wake,motion_wake,min,max,offset}` (`R_FW_DISPLAY_WAKE`; the live members `null` without a screen — host build, QEMU), `ux {enabled}` (the "Send usage data" switch, [UX telemetry](#ux-telemetry-r_ux_telemetry)), `experimental {sensors,lora}` (the sensor track switch, [Sensor switch](#sensor-switch-r_fw_experimental), and the LoRa switch, [LoRaWAN telemetry](#lorawan-telemetry-r_fw_lora)), `energy {boot,solar_wh,load_wh,batt_net_wh,load_a}` ([Energy counters](#energy-counters-r_fw_energy_counters)), `lora {module,joined,at_unanswered,sf,last_s,airtime_ms_24h,airtime_charged_ms_24h,unconfirmed_sends,downlinks_24h,uplinks,note,setup,has_ttn_keys,dev_eui}` **only while** `exp_lora` is on (`last_s` = seconds since the last uplink the module CONFIRMED with `+EVT:TX_DONE`; `airtime_ms_24h` counts only those, `airtime_charged_ms_24h` also what the budget charged without a confirmation; `setup` `none`/`keys_made`/`joined`/`ttn_keys`/`error` (`error` = `lora_dev` or `lora_ttn` could not be read or is unusable — corrupt, wrong size, or a `lora_ttn` the repair QR cannot show; only a missing `lora_dev` is ever regenerated), `has_ttn_keys`, `dev_eui` = the 16-hex DevEUI or `null`; no key is ever reported, `R_FW_LORA_SETUP`), `water_held` (`fn.water` is the held last-plausible reading), `water_held_age_ms` (only while held and the baseline was measured on this boot — an NVS-restored one has no time; the UI shows "🕒 measured 2 h ago"). Top-level `ext {<alias>:{type,<fields…>,age_s}}` (`type` first: `govee` / `victron_mppt` / `victron_battery`) (`R_FW_SENSORS`, [External sensors](#external-sensors-r_fw_sensors)) **only while** `exp_sensors` is on — off, the key is absent. **`?diag=1`** adds the diagnostics the page never shows by default ([Diagnostics on request](#diagnostics-on-request-r_fw_state_diag)): top-level `t` (= `uptime_ms`), `time.up` (the log's `up` now), `sd.last_seq`, `res {heap_free_kb,heap_min_kb,psram_free_kb,cpu_pct}` ([Device resources](#device-resources-deviceres)), `ble.probing` and `ble.unit_adv_seen_ms_ago` (ms since a sensor window last saw the bonded unit's own advert, `null` before the first sighting of the boot — the live check of the sleep indicator, no address), `display.lux`/`prox`/`motion` (the raw sensors; `motion` = the accel change in mg, `null` without a BMI270 reading) and `display.dfs`/`pm` (the live `esp_pm` config read each time — `true` when min < max, `pm` `"40-240"` MHz — `null` without PM: host, a build without `CONFIG_PM_ENABLE`). Built whole in one handler call into the `NET_JSON_MAX` (8192 B) buffer (a full 14-function snapshot is ~4.5 KB); overflow -> 500 + `LOG http: overflow`. |
 | `POST /api/setup` | Body exactly `{"done":true}` (fixed-shape parser), in every WiFi mode: ends the first-time setup -> 200 `{"ok":true}`; any other body 400 `bad_json`; a failed store write 500 `store`; any other method 405 `method`. |
 | `GET /api/wifi` | 200 JSON `{"mode","ssid","ip","rssi","last_error","reverted","scan":[{"ssid","rssi","secure"}]}` (the last scan's list, up to 16); `last_error` is why the last join failed (`"not_found"`, `"auth"`, `"other"`) or `null` (none yet, or cleared by new credentials or by joining); `reverted` is `true` after a failed replacement put the previous network back (`ssid` = that network, `last_error` = the replacement's reason, kept across its rejoin) until the next POST or forget — the web UI turns both into one sentence; in setup mode and while `ONLINE` it also asks for a fresh scan for the next GET (at most one per 30 s, held while BLE pairs). |
 | `POST /api/wifi` | Body exactly `{"ssid":"…","psk":"…"}` (fixed-shape parser). SSID 1–32 bytes, PSK 8–63 bytes (open networks unsupported) -> stored in the kv store, handed to the runner -> 200 `{"ok":true}`; else 400 `{"ok":false,"error":"json"|"ssid"|"psk"}`, a kv failure 500 `"store"`. |
 | `DELETE /api/wifi` | Forget the WiFi (-> `SETUP_AP`) -> 200 `{"ok":true}`. |
 | `POST /api/command` | calictl's control request `{"function","what","value","confirm"}` plus the optional `local_now` (the page's clock for `lighting wakeup`, see [Control path](#control-path)) (`value` a string, integer or null — booleans/fractions/nesting 400 `bad_json`). **Station mode only**: anywhere else 403 `setup_mode` (never over the setup hotspot). Then web.py's 400 `missing_function_or_what` / `confirm_required` (airheater, roof), then the sequencer (`cali_control.h`): accepted -> the answer waits for the write ACKs (`CALI_HTTP_PENDING`, <= `CALI_CTL_DEADLINE_MS`) -> 200 `{"ok":true,"applied":null,"state":null,"error":null,"function":fn}` (`applied` never true: no readback; plus `"unconfirmed":true` when the link dropped after a frame went out — it may have landed) or 502 `write_failed` / 504 `write_timeout`; a gate or "Only via buspi or the app" -> 200 `{"ok":true,"applied":false,"refused":<text>,…}`; 400 `bad_value` / `unknown_control`, 409 `busy`, 503 `not_connected`. The core caps a pending answer at `CALI_HTTP_PENDING_MAX_MS` (2 x the deadline; 504 text/plain) so a handler that never answers cannot wedge the single connection. Full status table under [Control path](#control-path). |
-| `GET /api/log?since=<seq>&max=<n>` | One page of the SD log for buspi's `calictl esp-ingest` (`R_FW_LOG_API`, [below](#sd-log-r_fw_sd_log)), in every WiFi mode: 200 `application/x-ndjson`, the record lines with `seq > since`, oldest first, at most `max` (default 2000) and what fits the 400 KB PSRAM page buffer, then the trailer `{"next":<last seq sent, or since>,"more":<bool>,"boot":<current boot>,"lost":<n>}`. 400 `bad_value` (any other query), 503 `no_card` / `sd_read`, 409 `busy`, 405 `method`. |
+| `GET /api/log?since=<seq>&max=<n>` | One page of the log for buspi's `calictl esp-ingest` (`R_FW_LOG_API`, [below](#sd-log-r_fw_sd_log)), from the active store (the SD card, or the [flash log](#flash-log-r_fw_flash_log) while no card is usable), in every WiFi mode: 200 `application/x-ndjson`, the record lines with `seq > since`, oldest first, at most `max` (default 2000) and what fits the 400 KB PSRAM page buffer, then the trailer `{"next":<last seq sent, or since>,"more":<bool>,"boot":<current boot>,"lost":<n>}`. 400 `bad_value` (any other query), 503 `no_card` (no card and no flash log) / `sd_read`, 409 `busy`, 405 `method`. |
 | `POST /api/ota` | `{"action":"check"\|"install"}` (`R_FW_OTA`, [Firmware update from GitHub](#firmware-update-from-github-r_fw_ota)): starts the OTA task -> 200 `{"ok":true}` at once, progress in `/api/state` `device.ota`. Station mode only (403 `setup_mode`), 400 `bad_json`/`bad_action`, 409 `busy`, 503 `ota_unavailable` (host build, QEMU). `{"channel":"stable"\|"latest"}` (never together with `action`) stores the release channel (kv `ota_channel`) -> 200 `{"ok":true}`, the next check uses it, `device.ota.channel`; 400 `bad_value` for another string, 500 `store` (works without OTA I/O too). `{"action":"rollback"}` (in **every** WiFi mode, the setup hotspot too): an image that is not confirmed (`device.ota.verify` `pending` or `failed`) goes back to the previous slot -> 200 `{"ok":true,"rollback":"rebooting"}`, the restart follows about 1 s later; 409 `{"ok":false,"error":"confirmed"}` on a confirmed image (nothing to go back from; the bootloader would refuse it too), 409 `no_previous` when no other slot holds an image to go back to (`esp_ota_check_rollback_is_possible`), 409 `busy` while a check runs, 503 `ota_unavailable`. |
 | `POST /api/auto_camper` | `{"enabled":<bool>}` (exactly that object; serve's endpoint, `R_FW_AUTO_CAMPER`): saves the toggle -> 200 `{"ok":true,"auto_camper":<bool>}`. Station mode only (403 `setup_mode`), 400 `bad_json`, 500 `store`. |
 | `GET /api/thermostat`, `POST /api/thermostat` | The cabin thermostat (`R_FW_THERMOSTAT_API`). GET -> 200 `{rev,mode,target,runtime_min,ref,backup,out,outside_on,night,cfg,status}`: `target` in centi-degrees C, `ref`/`backup`/`out` the thermometer aliases or `null`, `night` the night setting for the next AUTO request ([Night mode](#night-mode)), `cfg` all settings by name, `status` = `enabled`, `mode`, `reason`, `heater`, `t_ref`, `t_out`, `target`, `level`, `active` (the alias of the thermometer in use), `outside_active`, `end` (`run` while the heater is in a normal run that ends by itself, else `none`), `blocked` (the first entry check that blocks a start now, without the `AUTO_REFUSED_` prefix: `NOT_INSTALLED`, `FAULT`, `TIMER_ARMED`, `NO_CAMPING`, `IGNITION`, `NO_REFERENCE`; `null` when nothing blocks), `wait_left_s` (the seconds left of the night wait in mode `WAITING`, else `null`), `night` (the night setting of the current run; in mode `OFF` the stored one), `eta_s` and `eta_ends_first` (the time-to-target estimate in seconds and whether it falls after the end of the run time, [Time to target](#time-to-target); `null` and `false` without an estimate). `blocked` is computed at each GET from the current inputs, `wait_left_s` at each GET from the end of the wait; the other status members are the last step's (before the first step: `night` false). The thermostat ships off (`enabled` false): while off, an AUTO request is refused with the reason `AUTO_REFUSED_DISABLED` and nothing is sent. POST takes any of `enabled`, `mode` (`AUTO`/`OFF`), `target` (500..3000, steps of 50), `runtime_min` (10..120), `ref`/`backup`/`out` (the alias of a configured Govee, or `null`), `outside_on`, `night` (bool), `cfg` (an object of settings), `rev` and `confirm`; `enabled`, `mode` `AUTO` and `cfg` need `"confirm":true`. In one body, `enabled` applies before the AUTO request: `{"enabled":true,"mode":"AUTO","confirm":true}` switches the thermostat on and asks for AUTO. A `rev` other than the current one -> 409 `stale_rev`, except for a body that is only `mode` `OFF` (with or without `rev`): a stop is never blocked; every accepted POST counts `rev`; a POST without `rev` is accepted. All values are checked before anything changes. -> 200 the GET body. The settings, target, run time, aliases, `outside_on` and `night` persist (`th_cfg`; a record of an older firmware without the night members loads with them at their defaults), the switch too (`th_on`); the mode does not (OFF after boot), only whether AUTO is on (`th_auto`, [Resume after a restart](#resume-after-a-restart)). Errors: 400 `bad_json` (also an unknown `cfg` key), 400 `bad_value`, 400 `unknown_sensor`, 400 `confirm_required`, 409 `stale_rev`, 403 `setup_mode` (POST; GET works in every mode), 500 `store`, 405. |
@@ -873,7 +898,7 @@ The satellite updates itself, **only on request** (no automatic update), from th
 | `stable` (default) | [`esp-stable`](https://github.com/ckeller42/open-california/releases/tag/esp-stable) | the build the moving git tag `esp-stable` points at: a main commit that passed its soak | `tools/esplab/promote_stable.sh <sha>` (moves + force-pushes the tag, runs the `esp-stable` workflow; `R_SOAK_REPORT`) |
 | `latest` | the prerelease [`esp-latest`](https://github.com/ckeller42/open-california/releases/tag/esp-latest) | every main merge | CI, on every merge |
 
-CI's `firmware-release` job (push to `main` only, after `firmware-build`) uploads the merge commit's
+CI's `firmware-release` job (push to `main` only, after `firmware-build` and the QEMU boot `firmware-qemu`) uploads the merge commit's
 `cali_fw.bin` and then `manifest.json` (`{"sha","size","sha256","run_id","built_at"}`) to
 `esp-latest`, each with `--clobber`; `[skip ci]` commits never run it, so `esp-latest` is always a
 real merge commit.
@@ -907,6 +932,7 @@ fewer thermostat settings) starts with the default thermostat settings, target a
 | `otadata` | 0x10000 | 0x2000 |
 | `ota_0` | 0x20000 | 0x300000 |
 | `ota_1` | 0x320000 | 0x300000 |
+| `log` (flash log) | 0x620000 | 0x9e0000 |
 
 **The flow** (`cali_core/ota.c`, portable; `components/cali_ota`, ESP only): `POST /api/ota
 {"action":"check"}` (or the console `ota check`) has the OTA task — never the owner task, which keeps
@@ -979,7 +1005,7 @@ itself hangs, the web server is gone with it and no way over the LAN helps: a cr
 and so goes back by itself; a hang needs power — `busnet` carries no power switch for the ESP, so that
 case means `uhubctl` from buspi (woken first) or physical access.
 A crash or reset while the verdict is pending boots the previous slot too, as long as that slot still
-holds an image. `ota status` logs `device.ota` and the
+holds an image (the QEMU tier checks this on the real bootloader: `test_unconfirmed_ota_image_rolls_back_on_reset`, and after a real install from a local release server: `test_qemu_ota.py`). `ota status` logs `device.ota` and the
 running slot.
 
 **USB flashing.** `tools/esplab/flash_ci.sh <run-id>` writes the bootloader, the partition table,
@@ -1077,7 +1103,8 @@ buspi can later fill the gaps of its own history (`calictl esp-ingest`, `R_ESP_I
 - **Writer** — the owner task stamps each record (`cali_sdlog_io`, the session's
   `cali_session_on_io` hook; `cali_sdlog_tick` for the snapshot) and queues it (64 records in PSRAM,
   never blocking); a full queue drops the record and counts it (`device.sd.dropped`). Nothing is
-  queued while the card is not `ok` (no card = no log, not a growing drop count). The SD task
+  queued while neither the card is `ok` nor the [flash log](#flash-log-r_fw_flash_log) is the active
+  store (no store = no log, not a growing drop count). The SD task
   (`components/cali_sdcard`, ESP only, 8 KB stack) appends, `fflush` + `fsync` every 10 s (a power
   cut loses ≤ 10 s), and holds `bsp_display_lock` for every card access (the card shares `SPI3_HOST`
   with the LCD).
@@ -1105,7 +1132,8 @@ buspi can later fill the gaps of its own history (`calictl esp-ingest`, `R_ESP_I
   without its `\n` (half-written) is never sent. The web handler only requests the page
   (`cali_sdlog_page_request`, then `CALI_HTTP_PENDING`); the SD task reads it under the display lock
   after an `fsync` (FATFS publishes a file's size only on sync), so the owner task never touches the
-  card. No card or no page buffer (host, QEMU) = 503 `no_card`. The paging core
+  card. Without a usable card, the SD task reads the flash log instead (no display lock). No card
+  and no flash log, or no page buffer (host, QEMU) = 503 `no_card`. The paging core
   (`cali_sdlog_page`) is plain stdio, host-tested against a temp dir.
 
 `device.sd` in `/api/state`: `{"state": "absent"|"error"|"ok", "total_mb", "free_mb", "dropped"}` —
@@ -1122,7 +1150,7 @@ The firmware's own health, events, timings and warnings go into the same JSONL s
 `tools/trace_compare` skip an `ev` they do not know). `cali_core/diag.c` builds the record body
 (host-tested), `cali_sdlog_text` stamps and queues it from any task (one static record behind a
 try-lock: a concurrent caller, a full queue or a body that does not fit `CALI_SDLOG_DATA_MAX`
-(288 B) is dropped and counted in `device.sd.dropped`; no card = not logged). The queue is in PSRAM
+(288 B) is dropped and counted in `device.sd.dropped`; no card and no flash log = not logged). The queue is in PSRAM
 (64 records of 312 B). No client MAC or IP and no user-typed value is ever recorded.
 
 | `ev` / `kind` | When | Fields |
@@ -1176,8 +1204,8 @@ as the console backtrace, stopping at the first insane frame) into a `cali_panic
 RAM, sealed with a magic and an FNV-1a checksum. RTC no-init RAM survives the panic reset but not a
 power-off; garbage after a power-on fails the checksum and is never logged. The next boot prints
 `PANIC {"task":…,"reason":…,"bt":…}` on the console and, right after the `evt boot` record (whose
-`fw` names the build), logs `evt panic` and clears the capture. No card: the capture is kept and logged by
-the first later boot that has one (a second panic first overwrites it).
+`fw` names the build), logs `evt panic` and clears the capture. No card (and no flash log): the capture is kept and logged by
+the first later boot that has a store (a second panic first overwrites it).
 
 **Symbolize** with the ELF of the build that crashed (`fw` in the boot record = its commit):
 
@@ -1219,6 +1247,104 @@ the AXP2101 dropped them; its fuel gauge only estimates the battery's charge), s
 cannot know its power draw. The board package (`espressif/m5stack_core_s3` 4.1.0) exposes none of the
 AXP2101's ADCs either (it only writes the LDO enable/voltage registers), so not even the VBUS input
 voltage is shown. Power needs an external meter (a USB-C power meter inline with the 5 V supply).
+
+## Flash log (`R_FW_FLASH_LOG`)
+
+Without a usable SD card, the satellite keeps the same log in its own flash, so a satellite without
+a card still has a log to read after the fact.
+
+- **Content** — the same records as the [SD log](#sd-log-r_fw_sd_log): the same JSONL format, the
+  same `seq`/`boot`/`up`/`ts`/`tsrc` stamps, the same diagnostics records
+  ([`R_FW_DIAG_LOG`](#diagnostics-on-the-sd-log-r_fw_diag_log)), the same 1 MB segments named
+  `<first seq>.jsonl`, and the same prune rule (above 90 % used, the oldest segment is deleted, never
+  the open one). The files are in `/flog/log` on a LittleFS file system.
+- **Card first** — with the card `ok`, the firmware logs only to the card. The flash log is the
+  active store only while the card is `absent` or `error` (also a full card). There is no card-detect
+  pin: a card that you put in is found at the next 5-min retry, and the records then go to the card.
+  The firmware never merges the two logs and never copies the flash log to a card.
+- **No display lock** — the internal flash is not on the SD card's SPI bus, so flash I/O never takes
+  `bsp_display_lock`. The SD task (`components/cali_sdcard`) drives both stores: one task, one
+  queue. The QEMU image has no SD task (no display), so it has no flash log either (`none`).
+
+**Partition table** (`firmware/partitions.csv`). The new `log` partition uses the flash after
+`ota_1` to the end of the 16 MB flash. No other partition moves.
+
+| Area | Old table | New table |
+|---|---|---|
+| `nvs`, `phy_init`, `otadata`, `ota_0`, `ota_1` | 0x9000 to 0x620000 | the same, unchanged |
+| 0x620000 to 0x1000000 (0x9e0000, ~9.9 MB) | free, not used | `log`, type `data`, subtype `littlefs` |
+
+**Capacity.** The partition holds about 9 segments of 1 MB (the prune rule keeps it at most 90 %
+used). The time that this covers is: days ≈ 9 MB ÷ MB per day. The MB per day depend on the unit
+traffic. **Measured on the bench** (a satellite without a card, linked to the unit): the free space
+went down by 20 KB in 10 minutes (121 records), which is about 2.9 MB a day. So the flash log holds
+about the last 3 days. The free space is counted in 4 KB blocks, so this is an estimate.
+
+The lower bound on the use comes from the code (snapshots only). `CALI_SDLOG_SNAP_MS` is 5 min, so
+there are 288 snapshots a day. A full snapshot holds about 14 functions, one record each. A `snap`
+record is the fixed part of the line (`{"seq":…,"boot":…,"up":…,"ts":…,"tsrc":…,"ev":"snap","char":…,"fn":…,"hex":"…"}`,
+about 117 bytes) plus the frame as hex (a frame is 11 to 22 bytes, so about 44 hex characters). That
+is about 160 bytes a record. The arithmetic: 14 × 160 B = 2.2 KB a snapshot; 288 × 2.2 KB = 0.65 MB a
+day; 9 MB ÷ 0.65 MB a day = about 14 days. This is an upper bound on the days: the `notify` and
+`read` records add to the use, so the real time is shorter.
+
+**Power loss.** LittleFS is safe against a power loss by design: a power cut never makes the file
+system unreadable. Records that were not synced yet are lost (the sync interval is 10 s, as on the
+card). At most the last, cut line of a segment is incomplete; the next open truncates it
+(`LOG sdlog: … ends in a cut record`), and `seq` resumes after the last complete line.
+
+**Flash wear.** LittleFS spreads its writes over the whole partition. An estimate:
+erase cycles per day ≈ bytes written per day ÷ 9.9 MB. The bytes written include the LittleFS
+overhead: each sync every 10 s also rewrites the open block and its metadata, so this number is
+larger than the record bytes. The flash is rated for about 100 000 erase cycles per sector, so the
+life in days ≈ 100 000 ÷ erase cycles per day. With the bench value of about 2.9 MB a day (and twice
+that for the LittleFS overhead), the partition goes through less than one erase cycle a day, so
+wear does not limit the life of the flash.
+
+**States.** `device.flog.state` and the console lines:
+
+| State | Meaning | Console line |
+|---|---|---|
+| `none` | No `log` partition (an old partition table), or no SD task (QEMU). Nothing else changes, never a reboot. | `LOG flog: none (no log partition)` once at boot (QEMU: no line) |
+| `error` | The partition is there but does not mount, or a write, sync or open failed. A retry follows every 5 min, without a format. | `LOG flog: mount: <err>`, `LOG flog: open failed` or `LOG flog: write failed` / `LOG flog: fsync failed`, then `LOG flog: error (0 of 0 KB free)` |
+| `idle` | The partition is mounted; the card is the active store. | `LOG flog: idle (<free> of <total> KB free)` |
+| `ok` | The partition is mounted and is the active store (no usable card). | `LOG flog: ok (<free> of <total> KB free)` |
+
+The firmware writes each `flog: <state>` line once per change of state, and each fault line once per
+fault (not on every 5-min retry). Only at boot, and only when the mount itself fails (`ESP_FAIL`,
+for example a blank partition after the first USB flash), the firmware formats the partition once
+and mounts it again: `LOG flog: mount: ESP_FAIL, formatting`. If that mount also fails, the state is
+`error`. A retry never formats, and a write error never formats. The prune line names its store:
+`LOG sdlog: /flog/log above 90%, deleted <n>.jsonl`.
+
+**`device.flog`** in `/api/state`: `{"state": "none"|"error"|"idle"|"ok", "total_kb", "free_kb"}` —
+`total_kb`/`free_kb` (the LittleFS size and free space, KiB) only while `idle` or `ok`, else `null`.
+`device.sd` does not change. While no card is used, the shared UI's *Device status* card shows the
+flash log in its **Storage** row, EN + DE.
+
+**`GET /api/log`** reads the active store: the card, or the flash log while no card is usable. The
+shape does not change (records, then the trailer). With no card and no flash log, it answers 503
+`no_card`.
+
+**`seq` across a store change.** When the active store changes in a boot (a card goes or comes),
+the new store opens with `seq` above every `seq` written before in this boot, so `since=` paging
+never goes back within this boot. An empty store names its first segment for that `seq`. Example: the flash log holds
+`seq` 1 to 10, then a card comes: the card's next record is at least 11. The trailer's `lost` counts the seqs before the
+oldest segment of the active store (here 1 to 10, when you read the card from `since=0`). A gap
+inside a segment (the card goes and comes back in one boot) is not in `lost`: it shows only as a
+jump in `seq`.
+
+The `seq` floor holds within one boot only. After a reboot, each store resumes from its own newest
+segment. A store can then start below the `seq` values of the other store. `esp-ingest` has one
+`seq` cursor, so it skips these records until the `seq` passes the cursor. This was also the case
+before with a new card.
+
+**How to get it.** The partition table is not part of an app image, so an OTA cannot change it.
+Flash each satellite that is to have the flash log once over USB with `tools/esplab/flash_ci.sh`
+(it writes the bootloader, the partition table, `ota_data_initial.bin` and the app). That USB flash
+does not erase NVS (`nvs` keeps its offset), so the bonds and the WiFi credentials stay. The first
+boot after it formats the `log` partition (see above). A satellite that has had only OTA updates
+keeps the old table: it shows `device.flog.state` `none`, and its SD log works as before.
 
 ## Auto camper mode (`R_FW_AUTO_CAMPER`)
 
@@ -2060,17 +2186,33 @@ within seconds; a downlink that switches camping mode on (and with it the router
   at most as many a day as fit in 60 % of 25 s at the current spreading factor, in any rolling 24 h
   (with 13 B of LoRaWAN overhead: 118 ms on air at SF7 = every 681 s, 698 ms at SF10 = every 69 min,
   2793 ms at SF12 = 5 a day, every 4.8 h; never below 10 min); port 3 (the
-  functions whose raw frame changed, every one at least every 12 h); port 4 (the general frame, uptime
+  functions whose raw frame changed, every one at least every 12 h while the airtime and downlink
+  budgets allow; filled to the data-rate limit
+  less 15 B, so a queued MAC answer still fits: 36 B at SF12); port 4 (the general frame, uptime
   and firmware version) daily and after each join. The formatter returns raw fields only, so the
   reader interprets them with `semantics.js` like the WiFi path.
 - **Honest status:** airtime counts as on air only when the module confirms a send with
   `+EVT:TX_DONE`; a send without it is charged to the budget but shown apart (so is each join request: 23 B, 1482 ms
   at SF12; with no room the join waits, `note` "join waits: airtime budget"; without stored keys no
   join is sent, `note` "no keys: console lora keys"), and its port 3 functions
-  and port 4 stay pending. With 8 downlinks in the last 24 h no uplink goes out until one ages out. Three AT commands in a
-  row without an answer reset the module and drop `joined`; while it stays silent the task retries every
-  10 min. A spike bench run showed why: a hung module that the old firmware counted as "sending"
-  looked joined for three days while nothing reached the network.
+  and port 4 stay pending. A send the module refuses (`AT_BUSY_ERROR` or another `AT_…ERROR` — for
+  example when it sent a queued MAC answer alone on port 0 because the data would not fit beside it)
+  logs `lora: port N refused` and sets `note` "send refused" until the next confirmed send or a rejoin, whose own `note` replaces it
+  (the log line stays); a refused
+  port 2 holds ports 3 and 4 and the round is tried once more after 120 s, then the normal interval
+  applies. `AT_NO_NETWORK_JOINED` is not a refusal: it clears `joined`, and the task joins again.
+  With 8 downlinks in the last 24 h no uplink goes out until one ages out. Three AT commands in a
+  row without an answer reset the module and drop `joined`. While joined and idle the task checks the module
+  with a plain `AT` every 5 min (every 10 s while it is unanswered; no airtime), so a module that stops
+  answering trips this within about 6 min, not only at the next port-2 round (hours apart at SF12). A
+  module still silent after the reset gets a power cycle of the M-Bus 5 V (AW9523 `BUS_OUT_EN`/`BOOST_EN`
+  0/0 for 5 s, TX and RST released, then 1/1: `lora: module silent after reset: bus power cycle`), the cure
+  for a module latched by a supply dip. Otherwise both bits stay 1 in every supply state, set at the LoRa
+  start (`lora: bus power on`): the module keeps its 5 V when USB goes away. (A bench A/B with 0/0 on USB
+  showed that the boost is not why join accepts were lost.) After every join, a rejoin included, the energy
+  round (port 2, then 3 and the daily port 4) goes out at once within the airtime budget. While it stays
+  silent the task retries every 10 min. A spike bench run showed why: a hung module that the old firmware
+  counted as "sending" looked joined for three days while nothing reached the network.
 - **Forget LoRa:** Satellite settings shows a LoRa box while the switch is on (the module, joined, the last
   uplink the module confirmed, airtime confirmed and charged, the setup state in words, the DevEUI, the
   hint to hold the screen for 3 seconds and scan the code with the remote app). "Forget LoRa" asks in the
@@ -2433,6 +2575,10 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    answer stays counted; 10 min without a confirmation it pushes the last
    fragment again as a probe; while it asks for a new scan, the van's repair QR with the stored keys
    ends the setup as a success, and a repair QR always ends a setup that waits.
+   A phone with LoRa set up and no remote hub says so in the banner above the values ("No remote hub
+   set up on this phone: values come only over LoRa. Scan the van's code to see live data.") with a
+   button to "Scan the van's code". A phone with a remote hub whose broker has not accepted it for
+   20 s (longer than the 15 s connect timeout) says "No connection to the hub" there instead.
 
 .. req:: The web UI tells a sleeping van from an unreachable backend
    :id: R_UI_LINK_STATE
@@ -2451,7 +2597,7 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    state. The state poll aborts after 8 s (above the satellite's 4 s command stall) so a hung
    connection is retried; the first good answer clears the red banner. The banner's text changes
    only with the state; its age ticks in an ``aria-hidden`` child. No buttons, except on the
-   satellite's rest card (``R_UI_REST_CARD``).
+   satellite's rest card (``R_UI_REST_CARD``) and the remote app's no-hub notice (``R_UI_REMOTE_APP``).
 
 .. req:: The web UI keeps a failed write visible and takes one write per tap
    :id: R_UI_VISIBLE_FAILURES
@@ -2676,6 +2822,12 @@ collected here. `firmware/README.md` has the human-readable version of the same 
   daily use (the evidence ledger's rows cite its records). Not yet checked there: a power cut while
   logging → the log continues, `seq` without a gap; the card pulled → `device.sd.state` `absent`, no
   reboot.
+- **`R_FW_FLASH_LOG`** — verified by `T_FW_FLASH_LOG` (`tests/firmware/test_sdlog.py`: `seq` never goes
+  back when the active store changes, records are queued with only the flash log `ok`, `device.flog`'s
+  shape, `/api/log` serves with only the flash log `ok` and refuses with neither store) and
+  `T_FW_FLASH_LOG_PARTITION` (`tests/firmware/test_partitions.py`: the `log` partition ends at
+  16 MB, nothing overlaps, the field partitions do not move). The LittleFS mount, the format, the store switch in the SD task and a
+  power cut on LittleFS, the `none` state with an old partition table and the prune on `/flog` run only on the board; a board run is not yet in the ledger.
 - **`R_FW_DIAG_LOG`** — verified by `T_FW_DIAG_LOG` (`tests/firmware/test_diag.py`: record shapes, the
   longest `diag` body fits, unknown values `null`, the boot event, the 60 s cadence, HTTP route rules,
   BLE sampling, the log mirror's W/E filter, colour stripping, 20/min + dropped count),

@@ -18,6 +18,12 @@
   <a href="docs/raspberry-pi-setup.md"><img src="https://img.shields.io/badge/runs%20on-Raspberry%20Pi-c51a4a" alt="Runs on Raspberry Pi"></a>
   <a href="docs/firmware.md"><img src="https://img.shields.io/badge/runs%20on-ESP32--S3-e7352c" alt="Runs on ESP32-S3"></a>
   <a href="calictl/deploy/GRAFANA.md"><img src="https://img.shields.io/badge/Grafana-InfluxDB-f46800" alt="Grafana (InfluxDB)"></a>
+  <a href="docs/howto-lora-remote-setup.md"><img src="https://img.shields.io/badge/remote-LoRaWAN%20%28TTN%29-0d83d0" alt="Remote over LoRaWAN (TTN)"></a>
+  <br>
+  <a href="calictl/"><img src="https://img.shields.io/badge/Python-calictl%20on%20the%20Pi-3776ab?logo=python&logoColor=white" alt="Python: calictl on the Pi"></a>
+  <a href="firmware/"><img src="https://img.shields.io/badge/C-ESP--IDF%20v6.1%20firmware-555555?logo=c&logoColor=white" alt="C: ESP-IDF v6.1 firmware"></a>
+  <a href="ios/"><img src="https://img.shields.io/badge/Swift-iOS%20app%20%28experimental%29-f05138?logo=swift&logoColor=white" alt="Swift: iOS app (experimental)"></a>
+  <a href="calictl/webui/"><img src="https://img.shields.io/badge/JavaScript-web%20UI-f7df1e?logo=javascript&logoColor=black" alt="JavaScript: web UI"></a>
 </p>
 
 <p align="center">
@@ -151,6 +157,12 @@ Full GATT service/characteristic map, software-version fields and the equipment 
   a CoreS3 against the mock unit, and live on the real unit. See **[ESP32 firmware](https://ckeller42.github.io/open-california/firmware.html)**.
   It joins your WiFi through its own setup hotspot and serves a status page and the calictl UI with
   live controls on your home network (never over the setup hotspot) — **[How to set up a new satellite](https://ckeller42.github.io/open-california/howto-esp-first-flash.html)** (first flash over USB), then **[How to put the ESP32 satellite on your WiFi](https://ckeller42.github.io/open-california/howto-esp-wifi-setup.html)**, then **[How to run the satellite on its own](https://ckeller42.github.io/open-california/howto-esp-standalone.html)** (power, updates over WiFi, SD log, HTTPS).
+
+- **Remote over LoRaWAN** — the satellite sends a few numbers (batteries, water, solar, the
+  cooler) over LoRaWAN to The Things Network, and the Open California remote app shows them on
+  your phone, with no router or Pi in the van. See **[How to read your van from anywhere with LoRa](https://ckeller42.github.io/open-california/howto-lora-remote-setup.html)**.
+- **iOS app (experimental)** — a native iPhone app in [`ios/`](ios/) talks directly to the camper
+  unit over Bluetooth and takes voice commands through Siri and Shortcuts. See **[iOS app](https://ckeller42.github.io/open-california/ios-app.html)**.
 
 - **Evidence from the real app** — the vendor app (CaliforniaOnTour 5.4.0) is a live concurrent
   [central](https://ckeller42.github.io/open-california/glossary.html#term-Central) too: its HCI snoop log, pulled over wireless adb from the Pi (skill `phone-app-lab`,
