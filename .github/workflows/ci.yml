@@ -271,9 +271,9 @@ jobs:
     # runner kernel has no Bluetooth). Not a required check until it has been reliably green.
     # No setup-python on purpose: the VM boots off the runner's root filesystem and runs the SYSTEM
     # python3, so vm.sh installs the rig's deps (bumble, bleak, dbus-fast) for that interpreter.
-    # continue-on-error: the runner image lacks linux-modules-extra-<kernel> (no Bluetooth module
-    # for the VM), so this job fails on every run; a red job here must not make main's run red
-    # (flash_ci.sh main, promote_stable.sh and esp-stable.yml look for a successful CI run).
+    # continue-on-error: this job is not reliable yet; a red job here must not make main's run red
+    # (flash_ci.sh main, promote_stable.sh and esp-stable.yml look for a successful CI run). A red
+    # job still puts a red X on the commit, so keep it green (vm.sh picks the Bluetooth package).
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 30   # ~14 min (2026-10-22 morning); >20 on slow runners the same evening
