@@ -1750,6 +1750,49 @@ firmware remembers what was on and turns it back on once you park.
   writes the same state again.
 
 The step period is test-tunable on the host build only (`acstep <ms>`, cali-host's stdin).
+
+`````{spec} Auto camper states
+:id: S_FW_AUTO_CAMPER_STATES
+:links: R_FW_AUTO_CAMPER, R_AUTO_CAMPER_RESTORE
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE : no debt in kv ac_state
+  [*] --> RESTORING : debt with an open window, a fresh window
+  [*] --> ARMED : debt, no window yet
+  IDLE --> ARMED : ignition on with camping on (armed_engine_shed)
+  ARMED --> RESTORING : ignition off, a 120 s window opens
+  ARMED --> IDLE : camping off while parked (manual cancel)
+  RESTORING --> RESTORING : camping still off, master on written (restoring)
+  RESTORING --> IDLE : camping reads on (restored)
+  RESTORING --> IDLE : SoC below 20 % or a battery warning (stood_down)
+  RESTORING --> IDLE : 3 tries or the window ended (gave_up)
+  RESTORING --> RESTORING : ignition on again, then off, a new window
+  ARMED --> IDLE : switch off or on (debt cleared)
+  RESTORING --> IDLE : switch off or on (debt cleared)
+```
+`````
+
+Source: `firmware/components/cali_core/auto_camper.c: cali_ac_decide()` (the twin of
+`calictl/automation.py: auto_camper_restore_decide()`); the state names are
+`auto_camper_run.c`'s `device.auto_camper.state`: `idle` = no debt (`owe` 0), `armed` = a debt without
+a window (`until` -1), `restoring` = a debt with a window (or one carried over a reboot).
+
+| State | Input (one step, ignition and master known) | Next state | Output |
+|---|---|---|---|
+| any | ignition or master unknown | same | nothing: no edge, the window does not tick |
+| `IDLE` | ignition rises, master was on | `ARMED` | the pre-drive USB and lights stored |
+| `ARMED` | parked (ignition off twice), master falls | `IDLE` | debt cleared |
+| `ARMED` | ignition falls | `RESTORING` | window = now + 120 s, tries 0 |
+| `RESTORING` (parked) | the window ended | `IDLE` | notice `gave up` (window) |
+| `RESTORING` (parked) | master reads on | `IDLE` | notice `camping restored` |
+| `RESTORING` (parked) | SoC known and below 20 %, or a warning | `IDLE` | notice `stood down` |
+| `RESTORING` (parked) | 3 tries made | `IDLE` | notice `gave up` (tries) |
+| `RESTORING` (parked) | else | `RESTORING` | `actuate`: master on, then USB and lights as before; tries + 1 |
+| `RESTORING` | ignition on | `RESTORING` | nothing; the next fall opens a new window |
+
+Invariants: a restore writes only while parked and inside the window, at most 3 times per park; a
+debt never outlives the window; a missing frame never creates or clears a debt.
 **Not yet verified on the van:** a real drive (the shed, the post-park lock and the satellite's link
 through the crank).
 
