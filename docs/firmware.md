@@ -181,6 +181,7 @@ stateDiagram-v2
   SCANNING --> ERROR : TIMEOUT 30 s
   CONNECTING --> ERROR : TIMEOUT 20 s
   PAIRING --> ERROR : TIMEOUT 15 s
+  %% BUG: a link drop while the passkey is typed has no event and waits out the 60 s, without a retry
   WAITING_PASSKEY --> ERROR : TIMEOUT 60 s
   VERIFYING --> ERROR : TIMEOUT 10 s
   RESETTING --> ERROR : TIMEOUT 10 s
@@ -616,6 +617,7 @@ stateDiagram-v2
   RETRYING --> SETUP_AP_RETRYING : TICK 5 min without a join, hotspot up
   SETUP_AP_RETRYING --> SETUP_AP_RETRYING : TICK at the backoff, station restarts
   SETUP_AP_RETRYING --> ONLINE : GOT_IP
+  %% BUG: the old joined network is already overwritten in kv, so a typo here leaves no credentials
   SETUP_AP_RETRYING --> CONNECTING : CREDS_SET, joined_once 0
   ONLINE --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, hotspot up (R_FW_WIFI_ROLLBACK)
   RETRYING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
