@@ -3,9 +3,12 @@
 # ~1.6 MB. nvs and phy_init keep their offsets, so a USB flash of this table keeps the bonds, the
 # WiFi credentials and the water baseline (NVS is never written by esptool). The bootloader boots
 # ota_0 while otadata is blank (ota_data_initial.bin, flashed with the full image).
+# The flash log (R_FW_FLASH_LOG, docs/firmware.md): LittleFS in the free 9.9 MB, ends at 16 MB. Only a USB
+# flash writes this table; an OTA-only board has no log partition and logs to the card alone.
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
 otadata,  data, ota,     0x10000,  0x2000,
 ota_0,    app,  ota_0,   0x20000,  0x300000,
 ota_1,    app,  ota_1,   0x320000, 0x300000,
+log,      data, littlefs, 0x620000, 0x9E0000,

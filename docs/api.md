@@ -340,10 +340,12 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_pairing_web_e2e
 .. automodule:: tests.firmware.test_control_e2e
 .. automodule:: tests.firmware.test_qemu_boot
+.. automodule:: tests.firmware.test_qemu_ota
 .. automodule:: tests.firmware.test_ota
 .. automodule:: tests.firmware.test_ota_verify_e2e
 .. automodule:: tests.firmware.test_time
 .. automodule:: tests.firmware.test_sdlog
+.. automodule:: tests.firmware.test_partitions
 .. automodule:: tests.firmware.test_diag
 .. automodule:: tests.firmware.test_auto_camper_parity
 .. automodule:: tests.firmware.test_thermostat_parity
@@ -362,6 +364,9 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_lora_setup
 .. automodule:: tests.firmware.test_lora_aead
 .. automodule:: tests.firmware.test_lora_cmd
+.. automodule:: tests.firmware.test_lora_esp_sim
+.. automodule:: tests.firmware.test_lora_scenarios
+.. automodule:: tests.firmware.test_hil_plumbing
 .. automodule:: tests.firmware.test_hub
 .. automodule:: tests.test_gen_lora_dict
 .. automodule:: tests.test_lora_setup_js
@@ -383,6 +388,7 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_display_model
 .. automodule:: tests.test_display_font
 .. automodule:: tests.test_display_touch
+.. automodule:: tests.test_fw_flash_safety
 .. automodule:: tests.test_esp_shot
 .. automodule:: tools.esplab.soak_report
 .. automodule:: tests.test_soak_report

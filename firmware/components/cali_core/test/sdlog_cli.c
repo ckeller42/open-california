@@ -6,6 +6,7 @@
  *   boot                    cali_time_init (the boot counter) -> "BOOT <n>"
  *   init [qcap]             cali_sdlog_init with a fake queue of qcap records (default 64); "init none" = NULL
  *   card ok|absent|error <total_mb> <free_mb>   cali_sdlog_card
+ *   flash none|error|idle|ok <total_kb> <free_kb>   cali_sdlog_flash (the flash store, R_FW_FLASH_LOG)
  *   io <what> <char hex> [hex]   cali_sdlog_io (what = cali_session.h CALI_SESSION_IO_*)
  *   text <body>             cali_sdlog_text (a diagnostics record, R_FW_DIAG_LOG) -> "TEXT <rc>"
  *   link 0|1                the fake cali_session_link_up
@@ -16,10 +17,12 @@
  *   fill <n>                write n notify records straight to the SD side -> "ROLLED <r>"
  *   sync | close            cali_sdlog_sync ("SYNC <rc>") / cali_sdlog_close
  *   deloldest               "DEL <rc>"
- *   json                    "JSON <the device.sd object>"
+ *   json                    "JSON {"sd":<device.sd>,"flog":<device.flog>}"
  *   queued                  "QUEUED <n>"
  *   page <since> <max> <cap> <boot> [dir]   cali_sdlog_page over dir (default: the last opened one)
  *                           -> "PAGE <rc>", the page bytes, then "END"
+ *   apilog <since> <max>    the /api/log hand-off: page_request, page_serve, page_result (a 64 KB buffer)
+ *                           -> "APILOG <request rc> <result rc>" (just "APILOG <rc>" when refused), the page, "END"
  * cali_log prints "LOG <text>".
  */
 #include <stdio.h>
@@ -89,6 +92,15 @@ int main(int argc, char **argv) {
             if (sscanf(line + 5, "%15s %lu %lu", st, &t, &f) < 1) return 3;
             cali_sdlog_card(strcmp(st, "ok") == 0 ? CALI_SD_OK : strcmp(st, "error") == 0 ? CALI_SD_ERROR : CALI_SD_ABSENT,
                             (uint32_t)t, (uint32_t)f);
+        } else if (strncmp(line, "flash ", 6) == 0) {
+            static const char *const ST[] = {"none", "error", "idle", "ok"};
+            char st[16];
+            unsigned long t = 0, f = 0;
+            int k = 0;
+            if (sscanf(line + 6, "%15s %lu %lu", st, &t, &f) < 1) return 3;
+            while (k < 4 && strcmp(st, ST[k]) != 0) k++;
+            if (k == 4) return 3;
+            cali_sdlog_flash(k, (uint32_t)t, (uint32_t)f);   /* ST is in CALI_FLOG_* order */
         } else if (strncmp(line, "io ", 3) == 0) {
             int what;
             unsigned c;
@@ -127,6 +139,23 @@ int main(int argc, char **argv) {
             printf("PAGE %d\n", rc);
             if (rc > 0) fwrite(pg, 1, (size_t)rc, stdout);
             printf("END\n");
+        } else if (strncmp(line, "apilog ", 7) == 0) {
+            static char pg[1 << 16];
+            unsigned long since, max;
+            const char *body;
+            size_t len;
+            if (sscanf(line + 7, "%lu %lu", &since, &max) != 2) return 3;
+            cali_sdlog_page_buffer(pg, sizeof pg);
+            int rq = cali_sdlog_page_request((uint32_t)since, (uint32_t)max);
+            if (rq != 0) {
+                printf("APILOG %d\nEND\n", rq);
+            } else {
+                cali_sdlog_page_serve();
+                int rs = cali_sdlog_page_result(&body, &len);
+                printf("APILOG 0 %d\n", rs);
+                if (rs > 0) fwrite(body, 1, len, stdout);
+                printf("END\n");
+            }
         } else if (strncmp(line, "open ", 5) == 0) {
             snprintf(s_dir, sizeof s_dir, "%s", line + 5);
             int rc = cali_sdlog_open(line + 5);
@@ -156,6 +185,8 @@ int main(int argc, char **argv) {
             cali_json_begin(&j, buf, sizeof buf);
             cali_json_key(&j, "sd");
             cali_sdlog_json(&j, 1);
+            cali_json_key(&j, "flog");
+            cali_sdlog_flog_json(&j);
             if (cali_json_end(&j) < 0) return 3;
             printf("JSON %s\n", buf);
         } else {
