@@ -1989,6 +1989,48 @@ that opens the thermometer sheet, *Stop the timer first*, or the plain text for 
 (`wait_left_s`). Switching AUTO off sends `{"mode":"OFF"}` without `rev` and without a confirmation, so a
 change made elsewhere never blocks the stop.
 
+`````{spec} Thermostat card in the web UI
+:id: S_UI_THERMO_CARD_STATES
+:links: R_FW_THERMOSTAT_API, R_THERMOSTAT_CONTROL
+
+```mermaid
+stateDiagram-v2
+  [*] --> NO_CARD
+  NO_CARD --> SWITCH_OFF : GET /api/thermostat answers, mode OFF
+  NO_CARD --> SWITCH_ON : GET answers, mode AUTO, DEGRADED, WAITING or STOPPING
+  SWITCH_OFF --> SWITCH_OFF : a blocked reason, the switch disabled
+  SWITCH_OFF --> CONFIRM : tap, nothing queued
+  CONFIRM --> SWITCH_OFF : Cancel
+  CONFIRM --> POSTING : OK, POST mode AUTO with confirm and rev
+  SWITCH_ON --> POSTING : tap, POST mode OFF without rev
+  %% BUG: in STOPPING the firmware ignores mode OFF, and the card shows no answer to the tap
+  SWITCH_ON --> POSTING : minus or plus, POST target with rev
+  SWITCH_OFF --> POSTING : minus or plus, POST target with rev
+  POSTING --> SWITCH_OFF : answer or poll, mode OFF
+  POSTING --> SWITCH_ON : answer or poll, mode not OFF
+  POSTING --> POSTING : 409 stale_rev, reload, toast try again
+  %% BUG: a queued change other than OFF is dropped without a word when THERMO became null before it ran
+  SWITCH_OFF --> NO_CARD : a poll fails or answers 404
+  SWITCH_ON --> NO_CARD : a poll fails or answers 404
+```
+`````
+
+Source: `calictl/webui/app.js: thermoLoad()`, `thermoPost()`, the AUTO switch and the stepper in the
+card builder, `thermoConfirmText()`. The POSTs run one after the other (`thermoChain`); `thermoBusy`
+counts them, and `thermoWant` shows the tapped target until all have returned.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `NO_CARD` | the screen opens, a Govee is configured, GET answers | `SWITCH_OFF` or `SWITCH_ON` | the card |
+| `SWITCH_OFF` | tap (not blocked, no POST queued) | `CONFIRM` | `confirm()` with the night or the day text |
+| `CONFIRM` | OK | `POSTING` | `{"mode":"AUTO","confirm":true}`, plus `"enabled":true` while the feature is off |
+| `SWITCH_ON` | tap | `POSTING` | `{"mode":"OFF"}` without `rev` (a stop is never blocked) |
+| any card | minus or plus | `POSTING` | `{"target":…,"rev":…}`, shown at once |
+| `POSTING` | 409 `stale_rev` | `POSTING` | reload, "changed elsewhere" toast |
+| any card | a failed or empty GET | `NO_CARD` | the card goes away until the next good poll |
+
+Invariants: an AUTO start always passes the confirm; a stop never carries `rev`.
+
 ### Time to target
 
 While mode `AUTO` heats, a line under the target says when the reference thermometer reaches the target:
