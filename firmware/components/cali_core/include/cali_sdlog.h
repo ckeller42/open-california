@@ -122,7 +122,7 @@ enum cali_sd_state_e {
 /** @brief The flash log states (R_FW_FLASH_LOG); the values of `device.flog.state`. */
 enum {
     CALI_FLOG_NONE,    /**< No `log` partition (an old partition table). */
-    CALI_FLOG_ERROR,   /**< The partition does not mount, also after one format. */
+    CALI_FLOG_ERROR,   /**< The partition does not mount, or an open, write or fsync failed; retried every 5 min. */
     CALI_FLOG_IDLE,    /**< Mounted; the card is the active store. */
     CALI_FLOG_OK       /**< Mounted and the active store (no usable card). */
 };

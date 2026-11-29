@@ -151,7 +151,8 @@ reuses `firmware/sdkconfig` of the release build, and a stale `sdkconfig` beats
   (`CONFIG_PARTITION_TABLE_CUSTOM=y`): nvs (0x9000, 0x6000) + phy_init (0xf000, 0x1000), unchanged,
   then **otadata (0x10000, 0x2000) + two 3 MB OTA slots, ota_0 at 0x20000 and ota_1 at 0x320000**
   (`docs/firmware.md` "Firmware update from GitHub"; rollback on,
-  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`). `flasher_args.json` now lists bootloader 0x0, partition
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`), then **log (0x620000, 0x9e0000, type `data`, subtype
+  `littlefs`)** to the end of the 16 MB flash (the flash log, `R_FW_FLASH_LOG`). `flasher_args.json` now lists bootloader 0x0, partition
   table 0x8000, `ota_data_initial.bin` 0x10000 and the app 0x20000; the OTA build is 0x1dafd0 =
   1,945,552 B (38 % of a slot free). History, R18: one factory app at 0x10000, **3 MB (0x300000)**
   instead of 1500K, app at 0x10000 (pre-OTA layout, superseded); flash stays 16 MB. The QEMU
@@ -421,6 +422,8 @@ and formats / rolls (1 MB `<first seq>.jsonl` segments) / recovers `seq` on the 
 `components/cali_sdcard/sdcard_esp.c` (ESP only, board package like `cali_display`) powers and mounts
 the microSD on the LCD's `SPI3_HOST` under `bsp_display_lock` and runs that task. `device.sd` and
 `device.res` (heap / PSRAM / CPU) are in `/api/state`. Details: `docs/firmware.md` "SD log".
+While no card is usable, the same records go to the `log` partition (LittleFS), see
+[Flash log](../docs/firmware.md#flash-log-r_fw_flash_log).
 
 ### Status display (CoreS3 screen, `R_FW_STATUS_DISPLAY`)
 

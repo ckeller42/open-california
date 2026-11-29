@@ -1204,8 +1204,8 @@ as the console backtrace, stopping at the first insane frame) into a `cali_panic
 RAM, sealed with a magic and an FNV-1a checksum. RTC no-init RAM survives the panic reset but not a
 power-off; garbage after a power-on fails the checksum and is never logged. The next boot prints
 `PANIC {"task":…,"reason":…,"bt":…}` on the console and, right after the `evt boot` record (whose
-`fw` names the build), logs `evt panic` and clears the capture. No card: the capture is kept and logged by
-the first later boot that has one (a second panic first overwrites it).
+`fw` names the build), logs `evt panic` and clears the capture. No card (and no flash log): the capture is kept and logged by
+the first later boot that has a store (a second panic first overwrites it).
 
 **Symbolize** with the ELF of the build that crashed (`fw` in the boot record = its commit):
 
@@ -1278,6 +1278,14 @@ a card still has a log to read after the fact.
 used). The time that this covers is: days ≈ 9 MB ÷ MB per day. The MB per day depend on the unit
 traffic. A bench measurement of the segment growth on a satellite without a card follows.
 
+The lower bound on the use comes from the code (snapshots only). `CALI_SDLOG_SNAP_MS` is 5 min, so
+there are 288 snapshots a day. A full snapshot holds about 14 functions, one record each. A `snap`
+record is the fixed part of the line (`{"seq":…,"boot":…,"up":…,"ts":…,"tsrc":…,"ev":"snap","char":…,"fn":…,"hex":"…"}`,
+about 117 bytes) plus the frame as hex (a frame is 11 to 22 bytes, so about 44 hex characters). That
+is about 160 bytes a record. The arithmetic: 14 × 160 B = 2.2 KB a snapshot; 288 × 2.2 KB = 0.65 MB a
+day; 9 MB ÷ 0.65 MB a day = about 14 days. This is an upper bound on the days: the `notify` and
+`read` records add to the use, so the real time is shorter.
+
 **Power loss.** LittleFS is safe against a power loss by design: a power cut never makes the file
 system unreadable. Records that were not synced yet are lost (the sync interval is 10 s, as on the
 card). At most the last, cut line of a segment is incomplete; the next open truncates it
@@ -1316,9 +1324,14 @@ shape does not change (records, then the trailer). With no card and no flash log
 
 **`seq` across a store change.** When the active store changes in a boot (a card goes or comes),
 the new store opens with `seq` above every `seq` written before in this boot, so `since=` paging
-never goes back. An empty store names its first segment for that `seq`. Example: the flash log holds
+never goes back within this boot. An empty store names its first segment for that `seq`. Example: the flash log holds
 `seq` 1 to 10, then a card comes: the card's next record is at least 11. The seqs that are in the other store
 show in the trailer as `lost` when you read from an earlier `since`.
+
+The `seq` floor holds within one boot only. After a reboot, each store resumes from its own newest
+segment. A store can then start below the `seq` values of the other store. `esp-ingest` has one
+`seq` cursor, so it skips these records until the `seq` passes the cursor. This was also the case
+before with a new card.
 
 **How to get it.** The partition table is not part of an app image, so an OTA cannot change it.
 Flash each satellite that is to have the flash log once over USB with `tools/esplab/flash_ci.sh`
@@ -2808,7 +2821,7 @@ collected here. `firmware/README.md` has the human-readable version of the same 
   shape, `/api/log` serves with only the flash log `ok` and refuses with neither store) and
   `T_FW_FLASH_LOG_PARTITION` (`tests/firmware/test_partitions.py`: the `log` partition ends at
   16 MB, nothing overlaps, the field partitions do not move). The LittleFS mount, the format, the store switch in the SD task and a
-  power cut on LittleFS run only on the board; a board run is not yet in the ledger.
+  power cut on LittleFS, the `none` state with an old partition table and the prune on `/flog` run only on the board; a board run is not yet in the ledger.
 - **`R_FW_DIAG_LOG`** — verified by `T_FW_DIAG_LOG` (`tests/firmware/test_diag.py`: record shapes, the
   longest `diag` body fits, unknown values `null`, the boot event, the 60 s cadence, HTTP route rules,
   BLE sampling, the log mirror's W/E filter, colour stripping, 20/min + dropped count),
