@@ -120,7 +120,7 @@ enum cali_sd_state_e {
     CALI_SD_OK        /**< A mounted card. */
 };
 /** @brief The flash log states (R_FW_FLASH_LOG); the values of `device.flog.state`. */
-enum {
+enum cali_flog_state_e {
     CALI_FLOG_NONE,    /**< No `log` partition (an old partition table). */
     CALI_FLOG_ERROR,   /**< The partition does not mount, or an open, write or fsync failed; retried every 5 min. */
     CALI_FLOG_IDLE,    /**< Mounted; the card is the active store. */

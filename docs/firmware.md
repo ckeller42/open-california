@@ -1329,8 +1329,10 @@ shape does not change (records, then the trailer). With no card and no flash log
 **`seq` across a store change.** When the active store changes in a boot (a card goes or comes),
 the new store opens with `seq` above every `seq` written before in this boot, so `since=` paging
 never goes back within this boot. An empty store names its first segment for that `seq`. Example: the flash log holds
-`seq` 1 to 10, then a card comes: the card's next record is at least 11. The seqs that are in the other store
-show in the trailer as `lost` when you read from an earlier `since`.
+`seq` 1 to 10, then a card comes: the card's next record is at least 11. The trailer's `lost` counts the seqs before the
+oldest segment of the active store (here 1 to 10, when you read the card from `since=0`). A gap
+inside a segment (the card goes and comes back in one boot) is not in `lost`: it shows only as a
+jump in `seq`.
 
 The `seq` floor holds within one boot only. After a reboot, each store resumes from its own newest
 segment. A store can then start below the `seq` values of the other store. `esp-ingest` has one

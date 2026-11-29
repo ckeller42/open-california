@@ -948,8 +948,12 @@ def _flog_line(lang, en):
     ],
 )
 def test_storage_row_shows_the_flash_log(station, locale, lang, flog, want):
-    """Without a card, Device status' Storage row adds the satellite's own flash log (R_FW_FLASH_LOG):
-    free MB with one decimal (DE: comma); state none or no `flog` key leaves the row as before."""
+    """Without a card, Device status' Storage row adds the satellite's own flash log.
+
+    .. test:: Without a card, the Storage row shows the flash log: free MB with one decimal (DE: comma); state none or no `flog` key leaves the row as before
+       :id: T_FW_FLASH_LOG_UI
+       :links: R_FW_FLASH_LOG
+    """
     dev = station.fixtures["station"]["/api/state"]["device"]
     dev["sd"].update(state="absent", total_mb=None, free_mb=None)
     if flog is None:
