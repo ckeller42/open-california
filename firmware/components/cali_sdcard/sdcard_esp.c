@@ -204,7 +204,7 @@ static void select_store(void) {
             s_store = STORE_FLASH;
             prune();
         } else {
-            cali_log("flog: open failed");
+            if (s_flog_last != CALI_FLOG_ERROR) cali_log("flog: open failed");   /* once per fault, not every retry */
             (void)esp_vfs_littlefs_unregister(FLOG_LABEL);
             s_flog_mounted = 0;   /* retried with the card, every RETRY_MS */
         }
@@ -220,7 +220,7 @@ static void select_store(void) {
 static void io_failed(const char *what) {
     uint64_t now = cali_uptime_ms();
     if (s_store == STORE_FLASH) {   /* never a format here: close, remount on the retry cadence */
-        cali_log("flog: %s failed", what);
+        if (s_flog_last != CALI_FLOG_ERROR) cali_log("flog: %s failed", what);   /* once per fault */
         cali_sdlog_close();
         s_store = STORE_NONE;
         (void)esp_vfs_littlefs_unregister(FLOG_LABEL);

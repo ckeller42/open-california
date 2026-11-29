@@ -370,7 +370,7 @@ int cali_sdlog_delete_oldest(void) {
     if (!old || old > s_seg_first) return -1;   /* only the open segment (or newer junk) is left */
     seg_path(p, sizeof p, old);
     if (remove(p) != 0) return -1;
-    cali_log("sdlog: card above 90%%, deleted %lu.jsonl", (unsigned long)old);
+    cali_log("sdlog: %s above 90%%, deleted %lu.jsonl", s_dir, (unsigned long)old);
     return 0;
 }
 
