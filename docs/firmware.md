@@ -447,24 +447,61 @@ without the key never shows the wizard or the second code. `/api/state` `device.
 ```mermaid
 stateDiagram-v2
   [*] --> UNPROVISIONED
-  UNPROVISIONED --> SETUP_AP : boot, no saved credentials, hotspot up (R_FW_WIFI_PROVISION)
-  UNPROVISIONED --> CONNECTING : boot with saved credentials, joined_once set
-  SETUP_AP --> CONNECTING : credentials set on the page or console
-  CONNECTING --> ONLINE : got an IP, mDNS announced
-  CONNECTING --> SETUP_AP : failed and typed in this setup flow, credentials cleared
-  CONNECTING --> RETRYING : failed and joined once or loaded from flash
-  ONLINE --> RETRYING : link lost
-  RETRYING --> ONLINE : got an IP
-  RETRYING --> SETUP_AP_RETRYING : 5 min without a join, hotspot reopens
-  SETUP_AP_RETRYING --> ONLINE : got an IP
-  SETUP_AP_RETRYING --> CONNECTING : new credentials set, now a setup-flow join
-  ONLINE --> CONNECTING : credentials replaced, old ones kept as the fallback, hotspot up (R_FW_WIFI_ROLLBACK)
-  CONNECTING --> RETRYING : replacement failed, the fallback restored and retried (R_FW_WIFI_ROLLBACK)
+  UNPROVISIONED --> SETUP_AP : BOOT_NO_CREDS, hotspot up (R_FW_WIFI_PROVISION)
+  UNPROVISIONED --> CONNECTING : BOOT_WITH_CREDS, joined_once 1
+  SETUP_AP --> CONNECTING : CREDS_SET
+  CONNECTING --> ONLINE : GOT_IP, mDNS, joined_once 1
+  CONNECTING --> SETUP_AP : FAILED, joined_once 0, credentials cleared
+  CONNECTING --> RETRYING : FAILED, joined_once 1 or 2 (2 restores the fallback, R_FW_WIFI_ROLLBACK)
+  ONLINE --> ONLINE : TICK 30 s after the join, hotspot closes
+  ONLINE --> RETRYING : LOST
+  RETRYING --> RETRYING : TICK at the backoff, station restarts
+  RETRYING --> ONLINE : GOT_IP
+  RETRYING --> SETUP_AP_RETRYING : TICK 5 min without a join, hotspot up
+  SETUP_AP_RETRYING --> SETUP_AP_RETRYING : TICK at the backoff, station restarts
+  SETUP_AP_RETRYING --> ONLINE : GOT_IP
+  SETUP_AP_RETRYING --> CONNECTING : CREDS_SET, joined_once 0
+  ONLINE --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, hotspot up (R_FW_WIFI_ROLLBACK)
+  RETRYING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
+  CONNECTING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
+  note right of SETUP_AP
+    CREDS_FORGET goes from every state to SETUP_AP
+    station stopped, credentials erased, hotspot up
+  end note
 ```
 ````
 
-Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from **every** state to
-`SETUP_AP` — station stopped, credentials erased, hotspot up. Rules the diagram compresses:
+Source: `firmware/components/cali_core/wifi_sm.c: cali_wifi_step()`, `tick_retrying()` (the twin of
+`tools/wifi_sm_ref.py`); the events come from `wifi_run.c: cali_wifi_run_set_creds()`.
+
+| State | Event (guard) | Next state | Actions |
+|---|---|---|---|
+| any | `CREDS_FORGET` | `SETUP_AP` | `STA_STOP`, `CLEAR_CREDS`, `AP_START`; `joined_once` 0 |
+| `CONNECTING`, `ONLINE`, `RETRYING` | `CREDS_REPLACE` (`joined_once` not 0) | `CONNECTING` | `STA_STOP`, `AP_START`, `STA_START`; `joined_once` 2 |
+| `UNPROVISIONED` | `BOOT_NO_CREDS` | `SETUP_AP` | `AP_START` |
+| `UNPROVISIONED` | `BOOT_WITH_CREDS` | `CONNECTING` | `STA_START`; `joined_once` 1 |
+| `SETUP_AP` | `CREDS_SET` | `CONNECTING` | `STA_START` |
+| `CONNECTING` | `GOT_IP` | `ONLINE` | `MDNS`; `joined_once` 1 |
+| `CONNECTING` | `FAILED` (`joined_once` 0) | `SETUP_AP` | `LOG_REASON`, `CLEAR_CREDS` |
+| `CONNECTING` | `FAILED` (`joined_once` 1 or 2) | `RETRYING` | `LOG_REASON`, and `RESTORE_PREV` for 2; backoff 1 s |
+| `ONLINE` | `LOST` | `RETRYING` | `STA_STOP`; backoff 1 s |
+| `ONLINE` | `TICK` (hotspot up, 30 s since the join) | `ONLINE` | `AP_STOP` |
+| `RETRYING`, `SETUP_AP_RETRYING` | `TICK` (backoff due) | same | `STA_START`; backoff doubles to 60 s |
+| `RETRYING` | `TICK` (5 min since the loss) | `SETUP_AP_RETRYING` | `AP_START` |
+| `RETRYING`, `SETUP_AP_RETRYING` | `GOT_IP` | `ONLINE` | `MDNS` |
+| `SETUP_AP_RETRYING` | `CREDS_SET` | `CONNECTING` | `STA_START`; `joined_once` 0 |
+
+Every other state and event pair is a no-op.
+
+Invariants:
+
+- A `FAILED` clears credentials only when `joined_once` is 0 (typed in this setup flow).
+- `SETUP_AP` always has the hotspot up; only `ONLINE` closes it.
+- `RESTORE_PREV` follows only a failed join of a replacement (`joined_once` 2).
+- `SETUP_AP_RETRYING` takes new credentials as a setup-flow join (`CREDS_SET`), not as a replacement.
+
+Rules the diagram compresses:
+
 
 - **Retry.** In `RETRYING`/`SETUP_AP_RETRYING` the station re-joins on a backoff that starts at
   1000 ms and doubles to a 60000 ms cap; saved credentials are **never** wiped by a failure there.
