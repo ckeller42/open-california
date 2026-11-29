@@ -448,6 +448,95 @@ in `off`, then read `unit_adv_seen_ms_ago` from `GET /api/ble`. The advertised l
 substitute: it is not unique, so a second California on the same campsite would read as "our unit
 is awake".
 
+### BLE mode, power-save rest and link states
+
+`````{spec} BLE mode states
+:id: S_FW_BLE_MODE_STATES
+:links: R_FW_BLE_MODE, R_FW_BLE_IDLE, R_FW_BLE_EXP
+
+```mermaid
+stateDiagram-v2
+  [*] --> HOLD
+  HOLD --> QUIET : set_mode quiet
+  HOLD --> OFF : set_mode off, link dropped (ble_off)
+  QUIET --> OFF : set_mode off, link dropped
+  QUIET --> HOLD : set_mode hold, or a command, Connect, thermostat hold, pairing
+  OFF --> HOLD : set_mode hold, or a command, Connect, thermostat hold, pairing
+  OFF --> QUIET : set_mode quiet, connects unless in rest
+```
+`````
+
+Source: `firmware/components/cali_core/session.c: cali_session_set_mode()`, `wake()`,
+`cali_session_hold()`, `cali_session_on_bonded()`. `set_mode` comes from the console (`ble mode`),
+`POST /api/ble`, the idle policy (`ble_exp_run.c`, `R_FW_BLE_IDLE`) and the experiment (`R_FW_BLE_EXP`).
+
+| Mode | Event | Next mode | Side effects |
+|---|---|---|---|
+| any | `set_mode` to the same mode | same | none |
+| `HOLD`, `QUIET` | `set_mode off` | `OFF` | no reconnect pending, no redial; an up link is dropped (`ble_off`) unless a probe runs |
+| `OFF`, `QUIET` | `set_mode hold` | `HOLD` | heartbeat re-armed; a down link connects at once (1 s backoff) unless in rest |
+| `OFF` | `set_mode quiet` | `QUIET` | a down link connects at once unless in rest |
+| `QUIET`, `OFF` | a command, Connect, an AUTO hold, a new bond | `HOLD` | out of rest, reconnect due after the cooldown |
+
+Invariants: only `HOLD` is ready for a control write (`cali_session_ready()`); `OFF` never
+reconnects and never schedules a reconnect.
+
+`````{spec} Power-save rest states
+:id: S_FW_BLE_REST_STATES
+:links: R_FW_BLE_REST, R_FW_BLE_VIEWER_KEEP
+
+```mermaid
+stateDiagram-v2
+  [*] --> AWAKE
+  AWAKE --> REST : unit hangs up (0x13), rest conditions, no viewer, no command (R_FW_BLE_REST)
+  AWAKE --> AWAKE : unit hangs up, a viewer is active, redial (R_FW_BLE_VIEWER_KEEP)
+  AWAKE --> REST : reconnect out of rest never got a link, nobody looks (unreachable)
+  REST --> REST : rest poll, a probe reads and drops its own link
+  REST --> AWAKE : the probe shows camping on, shore power or ignition (unit_state)
+  REST --> AWAKE : a command, Connect, thermostat hold, an active viewer
+  REST --> AWAKE : new bond (pairing) or session stop
+```
+`````
+
+Source: `session.c: rest_set()`, called from `link_lost()`, `rest_again()`, `probe_end()`,
+`reconnect_soon()`, `cali_session_viewer()`, `cali_session_on_bonded()`, `cali_session_stop()`. The
+rest conditions are `rest_conditions()`: camping mode 0, shore power neither 1 nor 2, ignition known off,
+no auto-camper restore owed and no thermostat hold.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `AWAKE` | link lost with HCI 0x13, mode not off, no command in flight, rest conditions, no viewer | `REST` | no reconnect; the next rest poll in `rest_poll_min` |
+| `AWAKE` | the same, a viewer is active | `AWAKE` | `redial`, backoff 1 s, reconnect after the cooldown |
+| `AWAKE` (left rest, no link up since) | a connect fails or is lost, rest conditions, no viewer, no command | `REST` | `why` `unreachable` |
+| `REST` | the rest poll is due, link down, mode not off | `REST` | `cali_session_probe()`: connect, read all, drop the link |
+| `REST` | a probe ends ok and the rest conditions fail, or the link is lost with live frames that show the unit awake | `AWAKE` | reconnect as usual |
+| `REST` | command, Connect, AUTO hold, viewer active, new bond, stop | `AWAKE` | reconnect due now (not inside the cooldown) |
+
+Invariants: in `REST` only the rest poll, a command, Connect, a viewer or a hold connects;
+`schedule_reconnect()` does nothing in `REST`.
+
+`````{spec} BLE link states
+:id: S_FW_BLE_LINK_STATES
+:links: R_FW_SESSION
+
+```mermaid
+stateDiagram-v2
+  [*] --> DOWN
+  DOWN --> CONNECTING : connect_bonded started
+  DOWN --> DOWN : connect_bonded refused, reconnect on the backoff
+  CONNECTING --> CONNECTED : CONNECTED
+  CONNECTING --> DOWN : CONNECT_FAIL or 20 s without a verdict
+  CONNECTED --> UP : ENC_OK, heartbeat starts, discovery and read-all
+  CONNECTED --> DOWN : ENC_FAIL, DISCONNECTED or 15 s without encryption
+  UP --> DOWN : DISCONNECTED, discovery or heartbeat write fails, mode off, a rest or off probe ends
+```
+`````
+
+Source: `session.c: connect_now()`, `on_event()`, `cali_session_tick()` (the connect and encryption
+watchdogs), `link_up()`, `link_lost()`, `link_clear()`. Every way to `DOWN` runs `link_lost()` or
+`link_clear()`, which logs `link_down` with the reason, and then the rest rules above or the reconnect
+backoff (1 s doubling to 60 s, never inside the 7 s cooldown) decide what comes next.
+
 ## Network: WiFi setup and the web UI
 
 The firmware joins a WiFi network and serves on port 80, in every WiFi mode, the calictl web UI (over
