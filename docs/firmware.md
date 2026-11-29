@@ -1276,7 +1276,9 @@ a card still has a log to read after the fact.
 
 **Capacity.** The partition holds about 9 segments of 1 MB (the prune rule keeps it at most 90 %
 used). The time that this covers is: days ≈ 9 MB ÷ MB per day. The MB per day depend on the unit
-traffic. A bench measurement of the segment growth on a satellite without a card follows.
+traffic. **Measured on the bench** (a satellite without a card, linked to the unit): the free space
+went down by 20 KB in 10 minutes (121 records), which is about 2.9 MB a day. So the flash log holds
+about the last 3 days. The free space is counted in 4 KB blocks, so this is an estimate.
 
 The lower bound on the use comes from the code (snapshots only). `CALI_SDLOG_SNAP_MS` is 5 min, so
 there are 288 snapshots a day. A full snapshot holds about 14 functions, one record each. A `snap`
@@ -1295,7 +1297,9 @@ card). At most the last, cut line of a segment is incomplete; the next open trun
 erase cycles per day ≈ bytes written per day ÷ 9.9 MB. The bytes written include the LittleFS
 overhead: each sync every 10 s also rewrites the open block and its metadata, so this number is
 larger than the record bytes. The flash is rated for about 100 000 erase cycles per sector, so the
-life in days ≈ 100 000 ÷ erase cycles per day. The bench measurement gives the real numbers.
+life in days ≈ 100 000 ÷ erase cycles per day. With the bench value of about 2.9 MB a day (and twice
+that for the LittleFS overhead), the partition goes through less than one erase cycle a day, so
+wear does not limit the life of the flash.
 
 **States.** `device.flog.state` and the console lines:
 
