@@ -93,6 +93,10 @@ back to the camper UI. It is only a way back onto WiFi; everything else is in th
 
 The same steps as above, with the hotspot hand-over to your router.
 
+````{spec} First-time WiFi and remote setup
+:id: S_HOWTO_ESP_WIFI_SETUP_SEQ
+:links: R_FW_WIFI_PROVISION, R_FW_PAIRING_WIZARD, R_FW_LORA_SETUP, R_UI_REMOTE_APP
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -132,6 +136,7 @@ O->>P: Home - add this page, icon OC Van
 O->>P: Done
 
 ```
+````
 
 ### The setup wizard's steps
 

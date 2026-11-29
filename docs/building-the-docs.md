@@ -96,6 +96,37 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
 - `needs_id_required = True` — every need must have an explicit ID.
 - Verify a trace resolved: `needs.json` → the req's `links_back` lists its test.
 
+## Diagrams and requirements
+
+Every Mermaid diagram of a product page sits in a `spec` need with `:links:` to the `R_` ids it
+shows, so each requirement page lists its diagrams as backlinks. Wrap the fence in a longer one,
+and name the requirement ids at the step or transition they cover:
+
+`````markdown
+````{spec} OTA update states
+:id: S_FW_OTA_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+    idle --> checking: poll (R_FW_OTA)
+```
+````
+`````
+
+Name the need `S_<AREA>_<THING>_SEQ`, `_STATES` or `_FLOW`. Never invent an `R_` id: a diagram
+that shows behaviour no requirement covers waits for its requirement. `sphinx -W` fails on a
+link to an unknown id. The lab notes in `docs/business-logic/` are out of scope: the evidence
+build has no requirements to link.
+
+`tools/check_diagram_reqs.py` fails on a diagram outside a linked need, and on a docs tree
+without any diagram. The docs job of CI and `tests/test_diagram_reqs.py` run it:
+
+```sh
+python3 tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+python3 tools/check_diagram_reqs.py --self-test
+```
+
 ## Firmware C API
 
 `docs/firmware-api.rst` renders the public headers in `firmware/components/cali_core/include/`

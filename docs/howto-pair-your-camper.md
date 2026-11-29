@@ -64,6 +64,10 @@ can make that window run out. Before you open the wizard:
 
 The steps above, with what the satellite and the unit say to each other.
 
+````{spec} Pairing the satellite with the unit
+:id: S_HOWTO_PAIR_SEQ
+:links: R_FW_PAIRING_WIZARD, R_FW_PAIRING_SM, R_PAIRING_SM
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -85,6 +89,7 @@ E-->>P: ✓ Paired, unit address
 Note over E,U: bond is stored, survives a reboot
 
 ```
+````
 
 ## If something goes wrong
 

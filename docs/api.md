@@ -265,6 +265,7 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tools.gen_features
 .. autofunction:: tests.test_features_page.test_features_page_is_fresh_and_reader_clean
 .. autofunction:: tests.test_docs_style.test_reader_pages_follow_the_style_rules
+.. automodule:: tests.test_diagram_reqs
 ```
 
 ## Cross-language codec

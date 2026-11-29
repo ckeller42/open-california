@@ -39,6 +39,10 @@ thing under test lives below GATT (pairing, bonding, the app, the ESP radio stac
 
 ## Architecture
 
+````{spec} Mock unit architecture
+:id: S_MOCK_ARCH_FLOW
+:links: R_FAKE_UNIT_FIDELITY, R_APP_FIDELITY
+
 ```mermaid
 flowchart TB
   FIFO["FIFO scenario console<br/>set raw show pair rotate forget"]
@@ -65,6 +69,7 @@ flowchart TB
   BUMBLE --> DIFF
   MCU -->|round trip and cadence| DIFF
 ```
+````
 
 `MockCamperUnit` is the one model at the centre. In-process, `MockBleakClient` feeds it to
 `calictl` (`tools/run_against_mock.py`) and to the GUI end-to-end suite. Wrapped as the Bumble

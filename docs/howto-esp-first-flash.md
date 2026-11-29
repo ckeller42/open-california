@@ -67,6 +67,10 @@ again. Afterwards press reset once more to start the new firmware.
 
 Who does what, from the download to the first screen.
 
+````{spec} First flash of the satellite
+:id: S_HOWTO_ESP_FIRST_FLASH_SEQ
+:links: R_FW_WIFI_PROVISION
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -83,6 +87,7 @@ E->>E: boot, no saved WiFi
 E-->>O: screen: WiFi QR, calictl-esp-XXXX, hotspot password
 
 ```
+````
 
 ## 3. Next steps
 

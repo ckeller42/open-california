@@ -98,6 +98,10 @@ limit is reached, leave the app installed: the setup continues the next day.
 
 The steps of section 3, with the messages between the app, TTN and the satellite.
 
+````{spec} LoRa setup through the remote app
+:id: S_HOWTO_LORA_SETUP_SEQ
+:links: R_FW_LORA_SETUP, R_FW_LORA, R_UI_REMOTE_APP
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -126,6 +130,7 @@ T-->>P: confirmation
 P-->>O: The van has the keys.
 
 ```
+````
 
 ## Add a second phone
 

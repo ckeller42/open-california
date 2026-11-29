@@ -46,6 +46,10 @@ bench against the mock unit. The dated rows are in the
 
 ## Three test tiers
 
+````{spec} The three firmware test tiers
+:id: S_FW_TEST_TIERS_FLOW
+:links: R_FAKE_UNIT_FIDELITY, R_FW_SESSION, R_FW_LORA
+
 ```mermaid
 flowchart LR
   H["Host tier<br/>NimBLE Linux port + Bumble fake unit + scripted fake WiFi"] --> HP(("pairing, session, SNAP decode,<br/>heartbeat, reconnect, control path + write allow-list,<br/>WiFi setup flow, recovery page, API and live UI"))
@@ -53,6 +57,7 @@ flowchart LR
   Q["QEMU tier<br/>real esp32s3 image, no radio"] --> QP(("boot, console protocol,<br/>NVS bond store survives reboot,<br/>no-WiFi-driver path"))
   B["Board tier<br/>CoreS3 on the bench, mock unit"] --> BP(("the real radio stack end to end,<br/>status screen states, control path vs the mock"))
 ```
+````
 
 The three tiers run without the van. The van itself (the real unit) is the last step; its results
 are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
@@ -423,10 +428,14 @@ without the key never shows the wizard or the second code. `/api/state` `device.
 
 ### The WiFi state machine
 
+````{spec} The WiFi state machine
+:id: S_FW_WIFI_STATES
+:links: R_FW_WIFI_PROVISION, R_FW_WIFI_ROLLBACK
+
 ```mermaid
 stateDiagram-v2
   [*] --> UNPROVISIONED
-  UNPROVISIONED --> SETUP_AP : boot, no saved credentials, hotspot up
+  UNPROVISIONED --> SETUP_AP : boot, no saved credentials, hotspot up (R_FW_WIFI_PROVISION)
   UNPROVISIONED --> CONNECTING : boot with saved credentials, joined_once set
   SETUP_AP --> CONNECTING : credentials set on the page or console
   CONNECTING --> ONLINE : got an IP, mDNS announced
@@ -437,9 +446,10 @@ stateDiagram-v2
   RETRYING --> SETUP_AP_RETRYING : 5 min without a join, hotspot reopens
   SETUP_AP_RETRYING --> ONLINE : got an IP
   SETUP_AP_RETRYING --> CONNECTING : new credentials set, now a setup-flow join
-  ONLINE --> CONNECTING : credentials replaced, old ones kept as the fallback, hotspot up
-  CONNECTING --> RETRYING : replacement failed, the fallback restored and retried
+  ONLINE --> CONNECTING : credentials replaced, old ones kept as the fallback, hotspot up (R_FW_WIFI_ROLLBACK)
+  CONNECTING --> RETRYING : replacement failed, the fallback restored and retried (R_FW_WIFI_ROLLBACK)
 ```
+````
 
 Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from **every** state to
 `SETUP_AP` — station stopped, credentials erased, hotspot up. Rules the diagram compresses:
@@ -1843,6 +1853,10 @@ KEY_POWER, systemd-logind powers off, the Pi halts, and GPIO3 still wakes it.
 
 ![Wiring from the CoreS3 Port B to the Pi 4 header: yellow G9 to pin 5, white G8 to pin 11, black GND to pin 6](assets/esp-pi-wiring.svg)
 
+````{spec} Pi wake and shutdown wiring
+:id: S_FW_PI_WIRING_FLOW
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
+
 ```mermaid
 flowchart LR
   subgraph ESP["M5Stack CoreS3 · Port B (black Grove socket)"]
@@ -1861,6 +1875,7 @@ flowchart LR
   K --> P6
   R -. "NOT connected, tape off" .-x NC2[" "]
 ```
+````
 
 ```
  Pi 4 seen from the top, USB/Ethernet on the right; the header is along the top edge.
