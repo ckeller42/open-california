@@ -31,6 +31,8 @@ window.STRINGS_DE = {
   "SD {free} of {total} GB free": "SD {free} von {total} GB frei",
   "No SD card": "Keine SD-Karte",
   "SD card error": "SD-Kartenfehler",
+  "Internal log {free} of {total} MB free": "Interner Log {free} von {total} MB frei",
+  "Internal log error": "Interner Log: Fehler",
   "{n} records dropped": "{n} Einträge verworfen",
   "on USB": "an USB",
   "on USB, charging": "an USB, lädt",

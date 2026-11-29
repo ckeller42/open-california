@@ -21,6 +21,11 @@ LoRaWAN
   few dozen bytes every 11 minutes (SF7) to every 4.8 hours (SF12), within a daily airtime budget. See {doc}`firmware`
   ("LoRaWAN telemetry").
 
+Flash log
+  The satellite's log in its own flash, while no SD card is usable: the same records as the SD log, in
+  the LittleFS partition `log` (`R_FW_FLASH_LOG`). Only a USB flash adds the partition; a satellite
+  updated only over WiFi shows the state `none`. See {doc}`firmware` ("Flash log").
+
 Storage Integration
   The Things Stack's built-in store of a device's uplink messages, with the decoded payload; an app
   reads them back over its HTTP API. The phone reads the satellite's LoRa telemetry from it. See {doc}`firmware`

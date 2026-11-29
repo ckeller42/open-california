@@ -435,3 +435,92 @@ def test_text_records_carry_their_own_ev_after_the_stamp(cli, dirs):
     }
     assert len(recs[2]["msg"]) == room - len('"ev":"log","msg":""')
     assert "TEXT -1" in run(cli, kv, "init", "card absent 0 0", 'text "ev":"diag"')
+
+
+# ---- the flash store next to the card (R_FW_FLASH_LOG) ----------------------------------------------
+
+
+def flog(out):
+    return [json.loads(ln[5:])["flog"] for ln in out if ln.startswith("JSON ")][-1]
+
+
+def test_seq_never_goes_back_when_the_store_changes(cli, dirs):
+    """The card goes, the flash store takes over, the card comes back — all in one boot (one process):
+    each store opens with seq above every seq written before, so /api/log's since= never goes back.
+
+    .. test:: seq stays monotonic across a change of the active store; device.flog; the gates
+       :id: T_FW_FLASH_LOG
+       :links: R_FW_FLASH_LOG
+    """
+    kv, a = dirs
+    b = a.parent / "flog"
+    out = run(cli, kv, "open %s" % a, "fill 10", "open %s" % b, "fill 1", "open %s" % a, "fill 1", "close")
+    assert [ln for ln in out if ln.startswith("OPEN")] == [
+        "OPEN 0 NEXT 1",
+        "OPEN 0 NEXT 11",
+        "OPEN 0 NEXT 12",
+    ]
+    assert [r["seq"] for r in records(a)] == list(range(1, 11)) + [12]
+    assert sorted(p.name for p in b.iterdir()) == ["11.jsonl"]  # named for its first record
+    assert [r["seq"] for r in records(b)] == [11]
+
+
+def test_flash_store_ok_queues_records_without_a_card(cli, dirs):
+    kv, log = dirs
+    notify = "io %d 1602 %s" % (NOTIFY, ENERGY)
+    out = run(
+        cli,
+        kv,
+        "init",
+        "card absent 0 0",
+        "flash ok 9984 5000",
+        "open %s" % log,
+        notify,
+        "queued",
+        "drain",
+        "json",
+    )
+    assert "QUEUED 1" in out and "WROTE 1 ROLLED 0" in out and sd(out)["dropped"] == 0
+    assert [r["ev"] for r in records(log)] == ["notify"]
+    out = run(cli, kv, "init", "card absent 0 0", "flash none 0 0", notify, "queued", 'text "ev":"diag"')
+    assert "QUEUED 0" in out and "TEXT -1" in out
+    for st in ("idle", "error"):  # idle: the card is the store; error: no store
+        assert "QUEUED 0" in run(
+            cli, kv, "init", "card absent 0 0", "flash %s 9984 5000" % st, notify, "queued"
+        )
+
+
+def test_device_flog_json(cli, dirs):
+    kv, _ = dirs
+    assert flog(run(cli, kv, "json")) == {"state": "none", "total_kb": None, "free_kb": None}  # the default
+    assert flog(run(cli, kv, "flash error 9984 5000", "json")) == {
+        "state": "error",
+        "total_kb": None,
+        "free_kb": None,
+    }
+    assert flog(run(cli, kv, "flash ok 9984 5000", "json")) == {
+        "state": "ok",
+        "total_kb": 9984,
+        "free_kb": 5000,
+    }
+    assert flog(run(cli, kv, "flash idle 9984 9900", "json")) == {
+        "state": "idle",
+        "total_kb": 9984,
+        "free_kb": 9900,
+    }
+
+
+def test_log_page_serves_while_only_the_flash_store_is_ok(cli, dirs):
+    """The /api/log hand-off (cali_sdlog_page_request -> _serve -> _result) reads the flash store while
+    no card is ok; with neither store ok the request is refused (web.c: 503 no_card)."""
+    kv, log = dirs
+    out = run(
+        cli, kv, "boot", "card absent 0 0", "flash ok 9984 5000", "open %s" % log, "fill 3", "apilog 0 0"
+    )
+    i = out.index("APILOG 0 1")
+    lines = [json.loads(ln) for ln in out[i + 1 : out.index("END")]]
+    assert [r["seq"] for r in lines[:-1]] == [1, 2, 3] and lines[-1]["next"] == 3
+    out = run(cli, kv, "card absent 0 0", "flash none 0 0", "open %s" % log, "apilog 0 0")
+    assert "APILOG -1" in out
+    out = run(cli, kv, "card absent 0 0", "flash idle 9984 5000", "open %s" % log, "apilog 0 0")
+    assert "APILOG -1" in out
