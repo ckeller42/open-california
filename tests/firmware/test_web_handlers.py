@@ -36,6 +36,7 @@ from .api_shape import (
     ENERGY_KEYS,
     EXPERIMENTAL_KEYS,
     EXT_ENTRY_KEYS,
+    FLOG_KEYS,
     LINK_KEYS,
     LORA_KEYS,
     OTA_KEYS,
@@ -261,6 +262,8 @@ def test_api_state_shape(web_cli):
         "dropped": 0,
     }
     assert set(body["device"]["sd"]) == SD_KEYS
+    assert body["device"]["flog"] == {"state": "none", "total_kb": None, "free_kb": None}  # no flash log
+    assert set(body["device"]["flog"]) == FLOG_KEYS
     assert set(body["device"]["ble"]) == BLE_KEYS
     assert body["device"]["battery"] == dict.fromkeys(
         BATTERY_KEYS
@@ -333,6 +336,7 @@ EXPECTED_DEVICE_TAIL = (
     '"ota":{"state":"idle","available_sha":null,"progress_pct":0,"error":null,"channel":"stable","verify":"valid"},'
     '"time":{"source":"none","synced":false,"boot":0},'
     '"sd":{"state":"absent","total_mb":null,"free_mb":null,"dropped":0},'
+    '"flog":{"state":"none","total_kb":null,"free_kb":null},'
     '"battery":{"pct":null,"mv":null,"usb":null,"charging":null,"runtime_min":null},'
     '"auto_camper":{"enabled":true,"state":"idle"},'
     '"pi_wake":{"enabled":true,"last_s":null,"reason":null,"halt_after_min":30,"halt_soc_pct":30,'

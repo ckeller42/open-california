@@ -926,3 +926,43 @@ def test_the_hub_card_loads_a_hub_file_and_save_posts_it(station, lora):
         expect(pg.locator("#hub-msg")).to_have_text("Saved")
     assert _posts(station, "/api/hub") == [HUB_FORM]
     assert _posts(station, "/api/experimental") == ([{"lora": True}] if lora else [])
+
+
+def _flog_line(lang, en):
+    if en == "Internal log error":
+        return "Internal log error" if lang == "en" else "Interner Log: Fehler"
+    return "Internal log 4.9 of 9.8 MB free" if lang == "en" else "Interner Log 4,9 von 9,8 MB frei"
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+@pytest.mark.parametrize(
+    "flog,want",
+    [
+        (
+            {"state": "ok", "total_kb": 9984, "free_kb": 5000},
+            ("No SD card", "Internal log 4.9 of 9.8 MB free"),
+        ),
+        ({"state": "error", "total_kb": None, "free_kb": None}, ("No SD card", "Internal log error")),
+        ({"state": "none", "total_kb": None, "free_kb": None}, ("No SD card",)),
+        (None, ("No SD card",)),  # an older firmware without device.flog
+    ],
+)
+def test_storage_row_shows_the_flash_log(station, locale, lang, flog, want):
+    """Without a card, Device status' Storage row adds the satellite's own flash log.
+
+    .. test:: Without a card, the Storage row shows the flash log: free MB with one decimal (DE: comma); state none or no `flog` key leaves the row as before
+       :id: T_FW_FLASH_LOG_UI
+       :links: R_FW_FLASH_LOG
+    """
+    dev = station.fixtures["station"]["/api/state"]["device"]
+    dev["sd"].update(state="absent", total_mb=None, free_mb=None)
+    if flog is None:
+        dev.pop("flog", None)
+    else:
+        dev["flog"] = flog
+    text = " · ".join(tr(w, lang) if w == "No SD card" else _flog_line(lang, w) for w in want)
+    with _open(station, "/", locale=locale) as pg:
+        _device_status(pg)
+        card = pg.locator("#app .card", has=pg.get_by_role("heading", name=tr("Satellite", lang), exact=True))
+        row = card.locator(".row", has=pg.get_by_text(tr("Storage", lang), exact=True))
+        expect(row.locator(".val")).to_have_text(text)

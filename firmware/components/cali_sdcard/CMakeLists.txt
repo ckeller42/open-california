@@ -7,7 +7,8 @@ if(CONFIG_CALI_DISPLAY)
 endif()
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "include"
-                       PRIV_REQUIRES cali_core platform fatfs sdmmc esp_driver_sdspi freertos)
+                       PRIV_REQUIRES cali_core platform fatfs sdmmc esp_driver_sdspi freertos
+                                    joltwallet__littlefs esp_partition)
 if(CONFIG_CALI_DISPLAY)
     include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/cali_strict.cmake)
 endif()

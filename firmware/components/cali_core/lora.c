@@ -96,6 +96,8 @@ uint32_t cali_lora_airtime_ms(unsigned phy_len, unsigned sf) {
 
 unsigned cali_lora_max_payload(unsigned sf) { return sf >= 10 ? 51 : sf == 9 ? 115 : 222; }
 
+unsigned cali_lora_port3_max(unsigned sf) { return cali_lora_max_payload(sf) - CALI_LORA_FOPTS_MAX; }
+
 void cali_lora_budget_init(cali_lora_budget_t *b) { memset(b, 0, sizeof *b); }
 
 static void up_expire(cali_lora_budget_t *b, uint32_t now_s) {
@@ -174,6 +176,12 @@ uint32_t cali_lora_next_interval_s(cali_lora_budget_t *b, uint32_t now_s, unsign
         if (until > wait) wait = until;
     }
     return wait;
+}
+
+uint32_t cali_lora_next_round_s(cali_lora_budget_t *b, uint32_t now_s, unsigned sf, int refused, int *retried) {
+    if (refused && !*retried) return *retried = 1, CALI_LORA_RETRY_S;
+    *retried = 0;
+    return cali_lora_next_interval_s(b, now_s, sf, CALI_LORA_ENERGY_LEN, CALI_LORA_ENERGY_SHARE);
 }
 
 uint32_t cali_lora_join_backoff_s(unsigned attempt) { return attempt >= 6 ? 3600 : 60u << attempt; }
@@ -558,6 +566,31 @@ static int unhex(const char *h, uint8_t *out, size_t n) {
     return 0;
 }
 
+int cali_lora_at_query_ok(const char *name) {
+    static const char *const OK[] = {"RX1DL", "RX2DL", "RX2DR", "RX2FQ", "JN1DL", "JN2DL", "BAND",
+                                     "CLASS", "ADR",   "DR",    "NWM",   "NJM",   "NJS",   "CFM"};
+    for (size_t i = 0; i < sizeof OK / sizeof OK[0]; i++)
+        if (!strcmp(name, OK[i])) return 1;
+    return 0;
+}
+
+int cali_lora_at_list_ok(const char *list, const char **bad) {
+    char name[8];
+    size_t len = strlen(list);
+    if (bad) *bad = NULL;
+    if (!len || len > CALI_LORA_AT_LIST_MAX) return 0;
+    for (const char *p = list;;) {
+        size_t n = strcspn(p, ",");
+        snprintf(name, sizeof name, "%.*s", (int)(n < sizeof name ? n : sizeof name - 1), p);
+        if (!n || n >= sizeof name || !cali_lora_at_query_ok(name)) {
+            if (bad) *bad = p;
+            return 0;
+        }
+        if (!p[n]) return 1;
+        p += n + 1;
+    }
+}
+
 int cali_lora_console(const char *args) {
     char op[8] = "", a[24] = "", b[24] = "", c[40] = "";
     int n = sscanf(args, "%7s %23s %23s %39s", op, a, b, c);
@@ -577,8 +610,17 @@ int cali_lora_console(const char *args) {
         else if (cali_kv_set(CALI_LORA_KEYS_KEY, k, sizeof k) != 0) cali_log("lora: keys: store failed");
         else cali_log("lora: keys stored (used at the next join attempt)");
         cali_wipe(k, sizeof k);
+    } else if (n >= 2 && !strcmp(op, "at")) {
+        /* the list from args itself: a[] holds only 23 characters, and a longer list spills into b (n == 3) */
+        const char *list = strstr(args, "at") + 2, *bad;
+        list += strspn(list, " ");
+        if (list[strcspn(list, " ")])
+            cali_log("lora: at: one list, no spaces: lora at <setting>[,<setting>...]");
+        else if (!cali_lora_at_list_ok(list, &bad))
+            cali_log("lora: at: not a readable setting: %.*s", bad ? (int)strcspn(bad, ",") : 8, bad ? bad : list);
+        else if (cali_lora_port_at(list) != 0) cali_log("lora: at: not queued (busy or no module driver)");
     } else {
-        cali_log("lora: usage: lora on|off|status|forget|keys <deveui> <joineui> <appkey>");
+        cali_log("lora: usage: lora on|off|status|forget|keys <deveui> <joineui> <appkey>|at <setting>[,<setting>...]");
     }
     return 0;
 }

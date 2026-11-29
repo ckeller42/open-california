@@ -1,5 +1,6 @@
 /* lora_esp.c — the RAK3172 on UART1 and the LoRa task (R_FW_LORA). Board package only (CONFIG_CALI_DISPLAY);
- * the host build and QEMU link cali_core's lora_port_none.c instead.
+ * cali-host and QEMU link cali_core's lora_port_none.c instead; firmware/host's lora-sim runs this file unchanged
+ * over simulated hardware (firmware/host/sim, tests/firmware/test_lora_esp_sim.py).
  *
  * The owner task hands a snapshot over every 10 s (cali_lora_port_post, a 1-deep queue: the newest wins);
  * this task packs and sends from that copy and never reads session state. It publishes its status under
@@ -20,8 +21,11 @@
 #include "cali_lora.h"
 #include "cali_lora_aead.h"
 #include "cali_lora_setup.h"
+#include "bsp/esp-bsp.h"
+#include "cali_display.h"
 #include "cali_platform.h"
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "driver/uart.h"
 #include "esp_app_desc.h"
 #include "esp_random.h"
@@ -41,6 +45,16 @@
 #define NO_KEYS_NOTE "no keys: open the LoRa screen"
 #define JOIN_REQUEST_LEN 23u   /* PHY bytes of a LoRaWAN 1.0.x join request */
 #define SILENT_RETRY_S 600
+/* The liveness probe while joined and idle: a plain AT (no airtime, ~1 ms on the UART) every LIVENESS_S, every
+ * PROBE_RETRY_S while unanswered. A module that latched while joined then trips the watchdog
+ * (CALI_LORA_SILENT_MAX unanswered) within LIVENESS_S + 2 * PROBE_RETRY_S, not with the port-2 rounds hours
+ * apart at SF12. 300 s: under 6 min to the power cycle for 288 short UART lines a day. */
+#define LIVENESS_S 300
+#define PROBE_RETRY_S 10
+/* The M-Bus 5 V for the module: AW9523 P0_1 BUS_OUT_EN and P1_7 BOOST_EN (M5Unified's ext output). */
+#define BUS_PINS (IO_EXPANDER_PIN_NUM_1 | IO_EXPANDER_PIN_NUM_15)
+#define BUS_OFF_MS 5000
+#define AW9523_ADDR 0x58   /* BSP_IO_EXPANDER_ADDRESS, as in cali_display */
 #define CONFIRM_RETRY_S 60   /* the wait after a confirmation send without +EVT:TX_DONE */
 #define CONFIRM_TRIES 5      /* sends without +EVT:TX_DONE before a confirmation is dropped */
 #define TASK_STACK 8192   /* PR #492 ran with 6144; the PSA AES-GCM open under send() needs more */
@@ -59,6 +73,9 @@ static volatile bool s_on;   /* the newest snapshot's switch, set by the owner t
  * value it served only after a successful open, so a request made during an open is never lost and a
  * failed open stays pending (retried on the next pass). */
 static atomic_uint s_setup_req, s_setup_done;
+static char s_at_list[CALI_LORA_AT_LIST_MAX + 1];   /* a queued `lora at` list (cali_lora_port_at), valid while AT_QUEUED */
+enum { AT_FREE, AT_WRITING, AT_QUEUED };
+static atomic_int s_at_state;      /* AT_WRITING reserves the slot for one caller; the task reads only AT_QUEUED */
 static atomic_bool s_forgot;   /* cali_lora_forget() ran: the next pass with the switch off erases the keys again */
 #define SETUP_FAIL_LOG_MS 60000u   /* at most one "setup: store failed" line per minute while a request is pending */
 static cali_lora_xfer_t s_xfer;     /* the key transfer in progress (ciphertext only) */
@@ -134,6 +151,15 @@ void cali_lora_port_setup_request(void) {
 
 void cali_lora_port_forgotten(void) { atomic_store(&s_forgot, true); }
 
+int cali_lora_port_at(const char *list) {
+    int free_ = AT_FREE;
+    if (!s_mu || !cali_lora_at_list_ok(list, NULL) || !atomic_compare_exchange_strong(&s_at_state, &free_, AT_WRITING))
+        return -1;   /* another list still waits (or is being written) */
+    snprintf(s_at_list, sizeof s_at_list, "%s", list);
+    atomic_store(&s_at_state, AT_QUEUED);   /* after the name: the task reads it only once this is set */
+    return 0;
+}
+
 /* ---- the AT driver ---- */
 
 static void log_line(const char *dir, const char *line) {
@@ -174,6 +200,65 @@ static void rak_reset(void) {
     s_silent = 0;
 }
 
+/* Both bits to `on`. 1/1 feeds the bus from the battery boost; 0/0 leaves it on VBUS. The expander write
+ * is a read-modify-write of the output register that the SD power switch shares, so it holds
+ * bsp_display_lock as the SD mount does. */
+static int bus_power(uint32_t on) {
+    /* the board package aborts on an expander fault (BSP_ERROR_CHECK=y): probe first, as cali_display does */
+    (void)bsp_i2c_init();
+    esp_io_expander_handle_t io = i2c_master_probe(bsp_i2c_get_handle(), AW9523_ADDR, 50) == ESP_OK ? bsp_io_expander_init() : NULL;
+    bool ok = false;
+    if (io) {
+        int lock = cali_display_ready();   /* no screen: no LVGL lock to take, and no SD task either */
+        if (lock) bsp_display_lock(0);     /* 0 = wait */
+        ok = esp_io_expander_set_dir(io, BUS_PINS, IO_EXPANDER_OUTPUT) == ESP_OK &&
+             esp_io_expander_set_level(io, BUS_PINS, on) == ESP_OK;
+        if (lock) bsp_display_unlock();
+    }
+    if (!ok) {
+        cali_log("lora: bus power %s failed", on ? "on" : "off");
+        return -1;
+    }
+    return 0;
+}
+
+/* A module still silent after RST is latched: only an off/on of its 5 V clears it (bench 2026-11-22:
+ * RST, USB cuts and ESP resets did not). TX and RST are inputs while the bus is off, so they cannot
+ * feed the module through its pins; the UART driver stays installed and gets its pins back.
+ * Outside the cycle both bits stay 1 in every supply state (uart_up): the module keeps its 5 V when USB goes
+ * away. An A/B on the bench (0/0 on USB) showed that the boost is not why join accepts were lost. */
+#define BUS_RETRY_S 60
+static bool s_bus_ok;            /* both bits are 1 (bus_steady_on, or the power cycle) */
+static uint32_t s_bus_retry_at;  /* uptime s of the next bus_steady_on try after a failure */
+
+static bool bus_power_cycle(void) {
+    cali_log("lora: module silent after reset: bus power cycle");
+    gpio_set_direction(RAK_TX, GPIO_MODE_INPUT);
+    gpio_set_direction(RAK_RST, GPIO_MODE_INPUT);
+    if (bus_power(0) == 0) vTaskDelay(pdMS_TO_TICKS(BUS_OFF_MS));
+    if (bus_power(1) != 0 && bus_power(1) != 0) return false;   /* no 5 V: the pins stay released */
+    s_bus_ok = true;
+    vTaskDelay(pdMS_TO_TICKS(500));
+    (void)uart_set_pin(RAK_UART, RAK_TX, RAK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    gpio_set_level(RAK_RST, 1);   /* high before it drives: no extra reset pulse */
+    gpio_set_direction(RAK_RST, GPIO_MODE_OUTPUT);
+    return true;
+}
+
+/* Both bits to 1 once, at the LoRa start (the boot leaves 0/0), and again every BUS_RETRY_S while that failed
+ * (an AW9523 that did not answer yet): until it works, a module on 0/0 has no 5 V without USB. */
+
+static void bus_steady_on(void) {
+    uint32_t now = (uint32_t)(cali_uptime_ms() / 1000);
+    if (s_bus_ok || now < s_bus_retry_at) return;
+    if (bus_power(1) == 0) {
+        s_bus_ok = true;
+        cali_log("lora: bus power on");
+    } else {
+        s_bus_retry_at = now + BUS_RETRY_S;
+    }
+}
+
 static bool uart_up(void) {
     if (s_uart_up) return true;
     const uart_config_t cfg = {.baud_rate = RAK_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
@@ -186,7 +271,9 @@ static bool uart_up(void) {
         uart_driver_delete(RAK_UART);   /* else the next try fails to install: "no UART" for good */
         return false;
     }
+    gpio_set_level(RAK_RST, 1);
     gpio_set_direction(RAK_RST, GPIO_MODE_OUTPUT);
+    bus_steady_on();
     s_uart_up = true;
     return true;
 }
@@ -435,6 +522,20 @@ static int setup_open(void) {
     return changed;
 }
 
+/* The console's queued `lora at` list, one query after the other: both directions go to the log. Called
+ * between AT exchanges only: at the pass's start and during a join's backoff wait. */
+static void serve_at(void) {
+    if (atomic_load(&s_at_state) != AT_QUEUED) return;
+    for (const char *p = s_at_list; *p;) {
+        char cmd[16];
+        size_t n = strcspn(p, ",");
+        snprintf(cmd, sizeof cmd, "AT+%.*s=?", (int)n, p);
+        (void)at(cmd, 2000);
+        p += n + (p[n] == ',');
+    }
+    atomic_store(&s_at_state, AT_FREE);
+}
+
 static void join(void) {
     unsigned attempt = 0;
     while (!s_st.joined && s_on && s_silent < CALI_LORA_SILENT_MAX && !setup_pending()) {
@@ -470,11 +571,13 @@ static void join(void) {
         for (uint32_t t = 0; t < wait && s_on && !setup_pending(); t++) {
             vTaskDelay(pdMS_TO_TICKS(1000));
             (void)xQueueReceive(s_snap_q, &s_snap, 0);
+            serve_at();   /* the RX settings are wanted exactly while joins fail */
         }
     }
 }
 
-/* One AT+SEND: 0 refused, 1 taken without +EVT:TX_DONE, 2 confirmed by +EVT:TX_DONE. Only while the switch is on and
+/* One AT+SEND: -1 refused by the module, 0 not tried (switch off, budget, not joined), 1 taken without
+ * +EVT:TX_DONE, 2 confirmed by +EVT:TX_DONE. Only while the switch is on and
  * within both budgets (at the SF the module reports now); airtime counts as on air only after +EVT:TX_DONE. */
 static int send(uint8_t port, const uint8_t *buf, size_t len) {
     char cmd[16 + 2 * 222];
@@ -493,7 +596,12 @@ static int send(uint8_t port, const uint8_t *buf, size_t len) {
         return 0;
     }
     cali_rak_kind_t status = e.kind;
-    if (!cali_lora_outcome(status, 0).charged) return 0;   /* refused: nothing went out */
+    if (!cali_lora_outcome(status, 0).charged) {   /* refused: none of our data went out */
+        cali_log("lora: port %u refused", (unsigned)port);   /* the module's answer is the "<<" line above */
+        s_st.note = "send refused";
+        publish();
+        return -1;
+    }
     bool tx_done = false;
     s_in_send = true;
     TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(TX_DONE_MS);
@@ -510,7 +618,7 @@ static int send(uint8_t port, const uint8_t *buf, size_t len) {
     cali_lora_outcome_t o = cali_lora_outcome(status, tx_done);
     uint32_t now = (uint32_t)(cali_uptime_ms() / 1000);
     cali_lora_uplink_add(&s_bud, now, cali_lora_airtime_ms((unsigned)len + CALI_LORA_OVERHEAD, (unsigned)s_st.sf), o.confirmed);
-    if (o.confirmed) s_st.last_confirmed_s = now;
+    if (o.confirmed) s_st.last_confirmed_s = now, s_st.note = NULL;
     else s_st.unconfirmed++;
     publish();
     return o.confirmed ? 2 : status == CALI_RAK_OK;
@@ -563,8 +671,9 @@ static void send_confirm(uint32_t now) {
 
 static void lora_task(void *arg) {
     (void)arg;
-    uint32_t next_energy = 0, daily_at = 0;
+    uint32_t next_energy = 0, daily_at = 0, next_probe = 0;
     bool daily_due = true, ready = false;
+    int retried = 0;   /* the next port-2 round is the one retry after a refusal */
     char fw[9] = "";
     memcpy(fw, esp_app_get_description()->version, sizeof fw - 1);   /* the first 8 characters */
     cali_lora_budget_init(&s_bud);
@@ -573,6 +682,8 @@ static void lora_task(void *arg) {
         (void)xQueueReceive(s_snap_q, &s_snap, pdMS_TO_TICKS(1000));   /* the newest snapshot, or the last one */
         if (!s_snap.enabled) {   /* off: no pin is touched, nothing is sent */
             atomic_store(&s_setup_done, atomic_load(&s_setup_req));   /* a request made while off never rotates the key later */
+            int queued = AT_QUEUED;
+            if (atomic_compare_exchange_strong(&s_at_state, &queued, AT_FREE)) cali_log("lora: at: LoRa is off");
             /* forgotten keys, or a module changed meanwhile: on again starts like the first use */
             ready = false;
             s_st.joined = false;
@@ -595,6 +706,12 @@ static void lora_task(void *arg) {
             if (ready) cali_log("lora: module silent: reset");
             rak_reset();
             ready = module_setup();
+            if (!ready) {   /* RST alone did not help: cut its 5 V, then try once more */
+                if (bus_power_cycle()) {
+                    rak_reset();
+                    ready = module_setup();
+                }
+            }
             if (!ready) {
                 s_silent = CALI_LORA_SILENT_MAX;   /* the next pass resets and checks again */
                 s_st.note = "module silent";
@@ -604,6 +721,8 @@ static void lora_task(void *arg) {
                 continue;
             }
         }
+        serve_at();
+        if (s_uart_up) bus_steady_on();   /* a retry only while the bus is not on yet */
         unsigned want = atomic_load(&s_setup_req);
         if (want != atomic_load(&s_setup_done)) {   /* done only once the new transfer key is stored (the display waits on it) */
             int fresh = setup_open();
@@ -622,6 +741,7 @@ static void lora_task(void *arg) {
             }
             join();
             daily_due = true;
+            next_energy = 0;   /* a rejoin sends the energy round (and port 4) at once, as the first join does */
             continue;
         }
         uint32_t now = (uint32_t)(cali_uptime_ms() / 1000);
@@ -630,22 +750,30 @@ static void lora_task(void *arg) {
         if (now >= next_energy) {
             uint8_t buf[222];
             size_t n = cali_lora_pack_energy(buf, &s_snap);
-            if (send(CALI_LORA_PORT_ENERGY, buf, n) == 2) s_st.uplinks[0]++;
-            /* then the changed functions; consumed only after a confirmed send */
-            uint32_t picked;
-            cali_lora_tracker_update(&s_trk, &s_snap, now);
-            n = cali_lora_pack_changed(&s_trk, &s_snap, buf, cali_lora_max_payload((unsigned)s_st.sf), &picked);
-            if (n && send(CALI_LORA_PORT_CHANGED, buf, n) == 2) {
-                cali_lora_tracker_commit(&s_trk, &s_snap, picked, now);
-                s_st.uplinks[1]++;
-            }
-            if (daily_due || now - daily_at >= CALI_LORA_DAY_S) {
-                n = cali_lora_pack_daily(buf, &s_snap, fw);
-                if (send(CALI_LORA_PORT_DAILY, buf, n) == 2) s_st.uplinks[2]++, daily_at = now, daily_due = false;
+            int r = send(CALI_LORA_PORT_ENERGY, buf, n);
+            if (r == 2) s_st.uplinks[0]++;
+            /* refused: the module is busy, or the stack sent its own MAC answers instead; ports 3 and 4
+             * stay pending (tracker uncommitted, daily_due) and go with the retry */
+            if (r >= 0) {
+                /* then the changed functions; consumed only after a confirmed send */
+                uint32_t picked;
+                cali_lora_tracker_update(&s_trk, &s_snap, now);
+                n = cali_lora_pack_changed(&s_trk, &s_snap, buf, cali_lora_port3_max((unsigned)s_st.sf), &picked);
+                if (n && send(CALI_LORA_PORT_CHANGED, buf, n) == 2) {
+                    cali_lora_tracker_commit(&s_trk, &s_snap, picked, now);
+                    s_st.uplinks[1]++;
+                }
+                if (daily_due || now - daily_at >= CALI_LORA_DAY_S) {
+                    n = cali_lora_pack_daily(buf, &s_snap, fw);
+                    if (send(CALI_LORA_PORT_DAILY, buf, n) == 2) s_st.uplinks[2]++, daily_at = now, daily_due = false;
+                }
             }
             now = (uint32_t)(cali_uptime_ms() / 1000);
-            next_energy = now + cali_lora_next_interval_s(&s_bud, now, (unsigned)s_st.sf, CALI_LORA_ENERGY_LEN,
-                                                         CALI_LORA_ENERGY_SHARE);
+            next_energy = now + cali_lora_next_round_s(&s_bud, now, (unsigned)s_st.sf, r < 0, &retried);
+            next_probe = now + (s_silent ? PROBE_RETRY_S : LIVENESS_S);   /* the round's ATs were the check */
+        } else if (now >= next_probe) {
+            (void)at("AT", 1000);   /* unanswered counts towards the watchdog at the top of the loop */
+            next_probe = (uint32_t)(cali_uptime_ms() / 1000) + (s_silent ? PROBE_RETRY_S : LIVENESS_S);
         }
         cali_rak_event_t e;
         while (xQueueReceive(s_event_q, &e, 0) == pdTRUE) handle_event(&e);
