@@ -732,6 +732,48 @@ and 9).
 flash ([Firmware update from GitHub](#firmware-update-from-github-r_fw_ota)). Details:
 `firmware/README.md` "WiFi build".
 
+`````{spec} WiFi join in the web UI
+:id: S_UI_WIFI_JOIN_STATES
+:links: R_FW_WIFI_PROVISION, R_FW_WIFI_ROLLBACK
+
+```mermaid
+stateDiagram-v2
+  [*] --> FORM
+  FORM --> POSTING : Connect (ssid, password)
+  POSTING --> RETRY : no answer over the hotspot
+  RETRY --> POSTING : after NET_CONNECT_RETRY_MS, once
+  RETRY --> FORM : the retry got no answer
+  POSTING --> FORM : rejected (ssid, psk, store)
+  POSTING --> WATCHING : accepted, or no answer online (it left)
+  WATCHING --> WATCHING : poll GET /api/wifi, or no answer (away)
+  WATCHING --> NEXT_ADDRESS : station with an IP after it was away, wizard view
+  WATCHING --> CONNECTED : station with an IP after it was away
+  WATCHING --> REVERTED : station again, reverted true
+  WATCHING --> FAILED : setup mode after it left, or after 3 polls
+  %% BUG: no overall timeout, a satellite that never answers at this origin keeps the poll running forever
+  NEXT_ADDRESS --> [*]
+  CONNECTED --> [*]
+  REVERTED --> FORM
+  FAILED --> FORM
+```
+`````
+
+Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/api/wifi`
+`last_error` (`JOIN_FAILED`) and `reverted` (`R_FW_WIFI_ROLLBACK`). The poll runs every
+`NET_PAGE_POLL_MS`.
+
+| State | Event | Next state | What the owner sees |
+|---|---|---|---|
+| `FORM` | Connect | `POSTING` | the button is disabled for the join, the retry included |
+| `POSTING` | 200 ok | `WATCHING` | "Connecting to <ssid>…" |
+| `POSTING` | 400 `ssid`/`psk`, 500 `store` | `FORM` | the reason |
+| `WATCHING` | station, an IP, away once, the setup wizard | `NEXT_ADDRESS` | "Join <ssid> with this phone, then scan the new QR code…" and the station link |
+| `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as <ip>…" and `http://calictl-esp.local` |
+| `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (<why>); back on <ssid>." |
+| `WATCHING` | setup mode after it left it, or after 3 polls | `FAILED` | not found, wrong password, or could not join |
+
+Invariants: one join per tap; the password field is cleared once the POST is accepted.
+
 ### Endpoints (`web.c`, contract in `include/cali_web.h`)
 
 **HTTP caching.** Every static answer (`/`, `/app`, `/device`, the manifest, the icons) carries a
