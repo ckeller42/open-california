@@ -126,7 +126,7 @@ installed on the reference van, so they are verified statically only.
 
 ````{spec} Containers
 :id: S_ARCH_CONTAINERS_FLOW
-:links: R_BUSPI_DEPLOY, R_SERVE_STATE_CACHE, R_FW_CONTROL_API
+:links: R_SESSION_SUPERVISOR, R_FW_SHARED_UI, R_FW_CONTROL_API, R_FAKE_UNIT_FIDELITY
 
 ```mermaid
 flowchart TB
