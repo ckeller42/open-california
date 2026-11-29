@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FW = ROOT / "firmware"
 SLOT_MARGIN = 0.9  # the app may fill at most 90 % of its OTA slot
 TYPES = {"app": 0, "data": 1}
-SUBTYPES = {"ota_0": 0x10, "ota_1": 0x11, "ota": 0, "phy": 1, "nvs": 2}
+SUBTYPES = {"ota_0": 0x10, "ota_1": 0x11, "ota": 0, "phy": 1, "nvs": 2, "littlefs": 0x83}
 
 
 def config_mismatches(defaults: str, resolved: dict) -> list[str]:

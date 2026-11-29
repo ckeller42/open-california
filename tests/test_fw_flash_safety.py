@@ -51,12 +51,15 @@ def _config(path):
 # The layout every board in the field runs. An OTA never rewrites the partition table, so an app built
 # for another layout would run against this one. Changing it needs a USB flash of every board first
 # (flash_ci.sh) and NVS/otadata offsets that keep the bonds; update this table only then.
+# Exception: a partition the firmware treats as optional (it runs without it) may be added at once;
+# `log` (R_FW_FLASH_LOG) is one: an OTA-only board lacks it and reports device.flog "none".
 FIELD_LAYOUT = {
     "nvs": (0x9000, 0x6000),
     "phy_init": (0xF000, 0x1000),
     "otadata": (0x10000, 0x2000),
     "ota_0": (0x20000, 0x300000),
     "ota_1": (0x320000, 0x300000),
+    "log": (0x620000, 0x9E0000),  # flash log (R_FW_FLASH_LOG): an OTA-only board lacks it
 }
 
 
