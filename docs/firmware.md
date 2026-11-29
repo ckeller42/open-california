@@ -869,6 +869,49 @@ result is never reported as "the stored bond works". Logs show the raw HCI code 
 NimBLE's wrapped `0x206`. Board-verified: evidence ledger, "ESP32 satellite probe before replace —
 BOARD rows".
 
+The wizard card in the web UI keeps no pairing state of its own: each step is the last polled
+`/api/pairing` snapshot. Its own states are the card and the poll around that snapshot:
+
+`````{spec} Pairing wizard card in the web UI
+:id: S_UI_PAIRING_CARD_STATES
+:links: R_FW_PAIRING_WIZARD, R_PAIRING_SM
+
+```mermaid
+stateDiagram-v2
+  [*] --> CLOSED
+  CLOSED --> LOADING : open, a cached snapshot that is not idle
+  CLOSED --> CHECKLIST : open, no snapshot or idle, poll on
+  LOADING --> STEP : first GET /api/pairing, poll 1 s on
+  CHECKLIST --> STEP : Pair now (start), poll re-armed
+  STEP --> STEP : poll, the step follows the server state
+  STEP --> SENDING : Pair now, Send code, Cancel, Try again, Unpair
+  SENDING --> STEP : POST answer (a snapshot, or a request error row)
+  STEP --> DONE : poll reads bonded, error or idle, poll stops
+  DONE --> SENDING : Try again or Unpair, poll re-armed for start and reset
+  %% BUG: New code is cancel then start, and a poll that answers idle in between stops the re-armed poll, so the card stays on Searching
+  STEP --> SENDING : New code (cancel, then start)
+  STEP --> CLOSED : Close, poll stops, the server flow runs on
+  DONE --> CLOSED : Close
+```
+`````
+
+Source: `calictl/webui/app.js: openPairingWizard()`, `pairingCard()`, `pairingAction()`,
+`startPairingPoll()`, `stopPairingPoll()`, `pairingFetch()`. `STEP` is one of the server states
+(`scanning`/`connecting` = Searching, `waiting_passkey` = the code field, `pairing`/`verifying`/
+`resetting` = a spinner); `DONE` is `bonded`, `error` or `idle` (`PAIRING_TERMINAL_STATES`).
+
+| State | Event | Next state | Side effects |
+|---|---|---|---|
+| `CLOSED` | open (menu, first run) | `LOADING` or `CHECKLIST` | goes to Home; `GET /api/pairing`; 1 s poll on |
+| `STEP` | poll | `STEP` or `DONE` | re-render, except while the code field has the focus in `waiting_passkey` |
+| `STEP`, `DONE`, `CHECKLIST` | a button | `SENDING` | `pairingBusy`: every button disabled, one POST per tap, 35 s timeout |
+| `SENDING` | answer | `STEP` | a snapshot is adopted; else a request error row (never a raw enum) |
+| any open | Close | `CLOSED` | the poll stops; the server's flow is not cancelled |
+
+Invariants: one wizard POST at a time; one poll on the wire at a time; a `timeout` error after the
+code step reads "The code was not entered in time" (`pairingCodeSeen`), else "No vehicle found" (a
+reload forgets `pairingCodeSeen`).
+
 ### The satellite UI (`R_FW_SHARED_UI`)
 
 `GET /` serves calictl's own web UI in every WiFi mode — the same `calictl/webui` bytes buspi serves,
