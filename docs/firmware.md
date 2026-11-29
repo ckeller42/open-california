@@ -2311,8 +2311,9 @@ to the sensors and never to the pairing SM or the session.
   (`has_key` only), never logged, and in no usage beacon. The owner copies the 32-digit key from
   the VictronConnect app (the device's product info, Instant readout) and enters it once in the
   Sensors box (see *Setup*), in `POST /api/sensors` or with `sensors add` on the console. NVS holds
-  it in plain text, like the WiFi passwords; a user who can read the flash can read it. Remove the
-  sensor to erase its key. A Govee type has no key.
+  it in plain text, like the WiFi passwords; a user who can read the flash can read it. Removing a
+  sensor drops its key from the stored list, but an older copy can remain in flash until NVS
+  reclaims that space. A Govee type has no key.
 - **Seen table:** an unconfigured advert of a known type fills one of 16 rows (type, model = the
   local name without its last `_…` part, never the MAC; rssi); a full table replaces the oldest
   row; rows older than 10 min are not reported. Never logged.

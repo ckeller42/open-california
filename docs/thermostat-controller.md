@@ -3,7 +3,8 @@
 ```{warning}
 **Experimental. Ships disabled.** The cabin thermostat is an experimental feature of the ESP
 satellite. The firmware ships with the feature switch off (kv `th_on`, missing = off). While the
-switch is off, every AUTO request gets `AUTO_REFUSED_DISABLED` and the satellite sends nothing.
+switch is off, every AUTO request gets `AUTO_REFUSED_DISABLED` and an idle satellite sends nothing. If the owner
+switches the feature off while a session is active, the satellite still sends one stop for it.
 The gains are not tuned for every van. The heater unit's own safety functions stay in control.
 ```
 
@@ -30,7 +31,7 @@ name does the same computation.
 |---|---|---|
 | Temperature (`t_ref`, `t_out`, `target`, `band_*`, `overheat`) | centi-degrees C | 2000 = 20.00 °C |
 | Rate (`rate`, `cool_rate`) | centi-degrees C per minute | 5 = 0.05 K/min |
-| Demand, integrator, feed-forward (`u`, `i`, `p`, `u_out`, `hyst`) | milli-levels | 4673 = level 4.673 |
+| Demand, integrator, {term}`feed-forward <outside compensation>` (`u`, `i`, `p`, `u_out`, `hyst`) | milli-levels | 4673 = level 4.673 |
 | Heater level | level 1 to 10 | |
 | Time (`now`, `dt_ms`, `*_ms`) | ms | 60000 = 1 min |
 | Second battery (`batt2_dv`, `batt_min_dv`) | 0.1 V | 119 = 11.9 V |
@@ -187,7 +188,9 @@ gives the reason of the step.
    (`FOREIGN_CHANGE`, `RUN_ENDED`, `CONTINUOUS_ENDED`).
 2. Mode `WAITING`: the night wait ([Night mode](#night-mode)).
 3. The owner request, or a resume after a boot. An OFF while the mode is `AUTO` or `DEGRADED`
-   stops the heater (`USER_OFF`, or `DISABLED` when the feature switch went off).
+   stops the heater (`USER_OFF`, or `DISABLED` when the feature switch went off). The stop records its cause
+   (`pending.why`) as `DISABLED` in the second case, but the step still returns `USER_OFF` (or
+   `STOPPING` while the stop waits for the link).
 4. Mode `STOPPING`: the stop waits for the link and a fresh heater state.
 5. Faults: `ErrorCode` 1 is a normal stop (`BATTERY_LOW`). Any other fault ends AUTO without a
    command (`FAULT_<n>`, `LOCKED`, `HEATER_UNKNOWN`). A stale heater state sends nothing and keeps
@@ -211,9 +214,9 @@ $$
 $$
 
 The step time is $\mathtt{dt\_ms} = \mathtt{now} - \mathtt{last\_ctl\_ms}$. The function
-`thermostat.c:control` then computes the demand and the level as follows. The controller is a PI
-law with an outside {term}`feed-forward <outside compensation>`, a lead on the cabin rate, and
-anti-windup.
+`thermostat.c:control` then computes the demand and the level as follows. The controller is a
+{term}`PI controller` with an outside {term}`feed-forward <outside compensation>`, a
+{term}`lead` on the cabin rate, and {term}`anti-windup`.
 
 ### Rate and lead
 
@@ -264,7 +267,8 @@ when the outside is at or above the target.
 
 ### Bumpless outside-sensor change
 
-When the outside reading appears or disappears while the heater level is known, the outside share
+A {term}`bumpless` change keeps the demand continuous. When the outside reading appears or
+disappears while the heater level is known, the outside share
 moves into the integrator, so that the demand does not jump (`thermostat.c:control`). With
 $\mathtt{u\_out}^{-}$ the feed-forward of the previous step:
 
@@ -388,8 +392,10 @@ it returns $L$ at once (`LEVEL_UP`). The rules mean:
 - There is no limit on the size of one step. A level change can go from 6 to 1 in one step.
 
 `cali_thermo_step` sends the returned level only when it differs from `cur_level` and the link is
-ready. When it sends nothing, it restores `last_change_ms`, so the dwell time does not start again,
-and it restores the kick state.
+ready. When it sends nothing, it restores `last_change_ms`, so the dwell time does not start again.
+It also restores the kick state, but only when `control` returned a level that was not sent. A
+`HOLD` returns no level, so its kick-state updates stay: during continued cooling at level 10,
+`kick_since_ms` is set to now without a write.
 
 ### Bumpless switch of the thermometer
 

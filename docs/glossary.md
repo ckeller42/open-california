@@ -366,6 +366,22 @@ AUTO (thermostat)
   The cabin thermostat's running state. It starts on the owner's tap, keeps the cabin at the target
   by changing the air heater's level, and ends on a fault, a foreign change or the end of the run.
 
+PI controller
+  A controller whose demand is a proportional part (the error times a gain) plus an integral part (the
+  accumulated error). The thermostat is one. See {doc}`thermostat-controller`.
+
+Lead
+  The thermostat judges the cabin by its temperature a few minutes ahead (the rate times five minutes),
+  so it steps down before the cabin reaches the target. See {doc}`thermostat-controller`.
+
+Anti-windup
+  A rule that freezes the integral part while the demand is already outside the level range, so
+  it does not grow without limit. See {doc}`thermostat-controller`.
+
+Bumpless
+  A change of an input or a mode that does not make the demand jump: the integral part absorbs the
+  difference. See {doc}`thermostat-controller`.
+
 Outside compensation
 Feed-forward
   The thermostat adds a share of the gap between the target and the outside temperature to its
