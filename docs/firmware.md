@@ -156,6 +156,73 @@ connection is a separate matter the console does not report — the same split c
 `WAITING_PASSKEY` only through the 60 s timeout, in the C port and in `calictl/pairing.py` alike
 (golden-vector parity).
 
+### The pairing state machine
+
+`````{spec} The pairing state machine
+:id: S_FW_PAIRING_STATES
+:links: R_PAIRING_SM, R_FW_PAIRING_SM
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> SCANNING : START
+  ERROR --> SCANNING : START
+  SCANNING --> CONNECTING : DEVICE_FOUND
+  CONNECTING --> PAIRING : CONNECTED
+  PAIRING --> WAITING_PASSKEY : PASSKEY_REQUESTED
+  WAITING_PASSKEY --> PAIRING : PASSKEY_ENTERED, passkey sent
+  PAIRING --> VERIFYING : PAIR_OK
+  VERIFYING --> BONDED : VERIFY_OK, bond persisted
+  VERIFYING --> ERROR : VERIFY_FAIL
+  CONNECTING --> SCANNING : CONNECT_FAIL, attempts below 3
+  PAIRING --> SCANNING : PAIR_FAIL, attempts below 3
+  CONNECTING --> ERROR : CONNECT_FAIL, third attempt
+  PAIRING --> ERROR : PAIR_FAIL, third attempt
+  SCANNING --> ERROR : TIMEOUT 30 s
+  CONNECTING --> ERROR : TIMEOUT 20 s
+  PAIRING --> ERROR : TIMEOUT 15 s
+  WAITING_PASSKEY --> ERROR : TIMEOUT 60 s
+  VERIFYING --> ERROR : TIMEOUT 10 s
+  RESETTING --> ERROR : TIMEOUT 10 s
+  IDLE --> RESETTING : RESET, bond removed
+  BONDED --> RESETTING : RESET, bond removed
+  ERROR --> RESETTING : RESET, bond removed
+  RESETTING --> IDLE : RESET_DONE
+  note left of IDLE
+    CANCEL goes from every state to IDLE
+    it stops the scan or drops the link, the bond stays
+  end note
+```
+`````
+
+Source: `calictl/pairing.py: step()` and its line-for-line C twin
+`firmware/components/cali_core/pairing_sm.c: cali_pair_step()`; the timeouts are `TIMEOUT_S`
+(`PAIR_TIMEOUT_S` in `csrc/pairing_consts.h`), the attempt limit `MAX_ATTEMPTS` (3).
+
+| State | Event (guard) | Next state | Actions |
+|---|---|---|---|
+| any | `CANCEL` | `IDLE` | `STOP_SCAN` in `SCANNING`; `DISCONNECT` in `CONNECTING`, `PAIRING`, `WAITING_PASSKEY`, `VERIFYING`; attempts 0 |
+| a state with a timeout | `TIMEOUT` | `ERROR` | the same cleanup; error `timeout` |
+| `IDLE`, `BONDED`, `ERROR` | `RESET` | `RESETTING` | `REMOVE_BOND` |
+| `IDLE`, `ERROR` | `START` | `SCANNING` | `START_SCAN`; attempts 0 |
+| `SCANNING` | `DEVICE_FOUND` | `CONNECTING` | `STOP_SCAN`, `CONNECT` |
+| `CONNECTING` | `CONNECTED` | `PAIRING` | `PAIR` |
+| `PAIRING` | `PASSKEY_REQUESTED` | `WAITING_PASSKEY` | none |
+| `WAITING_PASSKEY` | `PASSKEY_ENTERED` | `PAIRING` | `SEND_PASSKEY` |
+| `PAIRING` | `PAIR_OK` | `VERIFYING` | `VERIFY` |
+| `CONNECTING` / `PAIRING` | `CONNECT_FAIL` / `PAIR_FAIL` (attempts + 1 below 3) | `SCANNING` | `DISCONNECT`, `START_SCAN` |
+| `CONNECTING` / `PAIRING` | `CONNECT_FAIL` / `PAIR_FAIL` (third attempt) | `ERROR` | `DISCONNECT`; error `connect` / `pair` |
+| `VERIFYING` | `VERIFY_OK` | `BONDED` | `PERSIST_BOND` |
+| `VERIFYING` | `VERIFY_FAIL` | `ERROR` | `DISCONNECT`; error `verify` |
+| `RESETTING` | `RESET_DONE` | `IDLE` | none |
+
+Every other state and event pair is a no-op. Invariants:
+
+- Only `VERIFY_OK` persists a bond, and only `RESET` removes one; `CANCEL` never touches the bond.
+- `BONDED` has no timeout and leaves only through `CANCEL` or `RESET`.
+- A flow makes at most 3 connect or pair attempts before `ERROR`.
+- A link drop in `WAITING_PASSKEY` has no event of its own: the 60 s timeout ends it.
+
 ## BLE session
 
 `firmware/components/cali_core/session.c` holds one link to the bonded unit.
