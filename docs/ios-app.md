@@ -345,6 +345,104 @@ itself.
 The app can record its Bluetooth traffic in the format of `calictl`'s BLE trace, so
 `python3 -m tools.trace_compare` replays an iPhone session like a trace from buspi.
 
+## State machines
+
+`````{spec} The pairing guide's steps
+:id: S_IOS_PAIRING_GUIDE_STATES
+:links: R_IOS_PAIRING
+
+```mermaid
+stateDiagram-v2
+  [*] --> openPanel
+  openPanel --> collapsed : bond paired
+  openPanel --> forgetDevice : bond stale
+  collapsed --> openPanel : Pair again
+  openPanel --> searching : I'm on that screen, Search
+  %% BUG: Cancel here only hides the scan result (gen), the scan itself runs on
+  searching --> openPanel : Cancel
+  searching --> pick : units found
+  searching --> noUnit : Bluetooth off or denied, no unit, a scan already runs
+  pick --> connecting : the user picks a unit
+  connecting --> typeCode : link pairing, iOS shows its dialog
+  connecting --> done : paired, or paired already
+  typeCode --> done : paired
+  connecting --> failed : no answer, wrong code, dialog cancelled
+  typeCode --> failed : no answer, wrong code, dialog cancelled
+  typeCode --> forgetDevice : asks for pairing a second time
+  connecting --> noUnit : Bluetooth not available
+  connecting --> openPanel : Cancel (or collapsed when paired), pairing cancelled
+  typeCode --> openPanel : Cancel (or collapsed when paired), pairing cancelled
+  done --> collapsed : Close
+  failed --> openPanel : Try again
+  noUnit --> openPanel : Close
+  collapsed --> forgotten : Forget this camper unit
+  forgotten --> openPanel : Close
+```
+`````
+
+Source: `ios/App/Screens/PairingGuideView.swift: PairingGuide` (`bond()`, `search()`, `found()`,
+`picked()`, `link()`, `finished()`, `cancel()`, `forget()`) and the view's `search()`, `pick()`,
+`cancel()`. A `gen` counter drops the answer of a step that was left. Invariants: the app never picks
+a unit by itself; the second "asks for pairing" answer shows the Settings help.
+
+`````{spec} The session's link state
+:id: S_IOS_LINK_STATES
+:links: R_IOS_BLE_DIRECT, R_IOS_POWER_SAVE, R_IOS_BACKGROUND_LINK
+
+```mermaid
+stateDiagram-v2
+  [*] --> off
+  off --> connecting : a command, Connect, a read, Siri
+  unreachable --> connecting : a redial after the backoff, or a user action
+  rest --> connecting : a user action or Siri after the cooldown
+  connecting --> pairing : iOS shows its pairing dialog
+  connecting --> up : encrypted
+  pairing --> up : encrypted
+  connecting --> unreachable : no answer, Bluetooth off, asks for pairing, not paired
+  pairing --> unreachable : no answer, asks for pairing
+  up --> rest : the unit hangs up, camping off, no shore power, ignition off, no command
+  up --> unreachable : link lost while camping holds it, the unit hangs up, or a command runs (Reconnecting)
+  up --> off : the app ended the link
+  up --> unreachable : link lost otherwise, with the drop reason
+  up --> connecting : a first pairing ends this link for its own
+```
+`````
+
+Source: `ios/CaliKit/Sources/CaliBLE/CamperSession.swift: handle()`, `lost()`, `bringUp()`,
+`pairUp()`, `scheduleReconnect()`, `redial()`, `dropLink()`, `forgetUnit()`; the states are
+`CamperState.swift: LinkState`. The rest conditions are `restConditions` (session.c's).
+
+`````{spec} The CoreBluetooth transport phase
+:id: S_IOS_BLE_PHASE_STATES
+:links: R_IOS_BLE_DIRECT, R_IOS_PAIRING
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> waitingForPower : connect, Bluetooth not on
+  waitingForPower --> idle : Bluetooth on, connect again
+  idle --> connecting : connect, the saved or picked unit retrieved
+  %% NOTE: central.connect has no timeout of its own, the session deadline is meant to end it (not traced)
+  connecting --> discovering : didConnect
+  connecting --> idle : didFailToConnect, or stop
+  discovering --> probing : services and chars found, 1004 present
+  discovering --> idle : discovery fails or no 1004, disconnect
+  probing --> probing : read 1004 needs pairing, iOS dialog, read again in 1 s
+  probing --> up : 1004 read, the policy accepts the peer
+  probing --> idle : rejected or a read error, disconnect
+  up --> idle : didDisconnect
+  discovering --> waitingForPower : Bluetooth resets
+  probing --> waitingForPower : Bluetooth resets
+  up --> waitingForPower : Bluetooth resets
+```
+`````
+
+Source: `ios/CaliKit/Sources/CaliBLE/CoreBluetoothTransport.swift: startConnect()`, `open()`,
+`linkOpened()`, `stop()`, `tearDown()`, `fail()`, `linkUp()`, the `CBCentralManagerDelegate` and
+`CBPeripheralDelegate` methods, and `willRestoreState` (a restored link starts in `connecting`).
+Invariants: nothing reaches the session before the authenticated `1004` read (`.encrypted` only in
+`up`); a pick never waits for Bluetooth.
+
 ## Architecture decisions
 
 ```{decision} Bluetooth first, satellite as the upgrade
