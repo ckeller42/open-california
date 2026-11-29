@@ -50,6 +50,16 @@ installs them from `.pre-commit-config.yaml`) run the fast guards and linters on
 the full suite plus the signal audit on every push. The notes on the `tools/ci.sh` line
 in the repo's [`AGENTS.md`](https://github.com/ckeller42/open-california/blob/main/AGENTS.md) list exactly what only GitHub runs.
 
+**Dev container.** `.devcontainer/` gives a ready machine for VS Code (*Reopen in Container*),
+GitHub Codespaces or `devcontainer up`: the C toolchain of `oc-linux` (gcc with the `-m32` multilib,
+Python 3.12 with `requirements-dev.txt`, so `pytest` and `pre-commit` run as in CI) plus doxygen and
+the docs Python (3.13, `docs/requirements.txt` in `/opt/docs`, set as `PYTHON`), so
+`sh docs/build_site.sh` builds the full site with `-W` inside it. It installs the git hooks when it is
+created. It cannot flash the ESP over USB (Docker on macOS passes no USB device through: flash on the
+host, {doc}`howto-esp-first-flash`), run the real-BlueZ VM job or build the iOS app. The `images`
+workflow builds and smoke-tests it as `oc-dev` on every PR that changes its Dockerfile or a
+requirements file; it is not published.
+
 ## Unit tests
 
 `python3 -m pytest tests/ -q` runs everywhere with no BLE or InfluxDB installed, because the

@@ -1,17 +1,18 @@
 name: images
 
-# The repo's two Docker images: oc-linux (tools/docker/linux.Dockerfile, CI's C toolchain for
-# `tools/ci.sh linux`) and oc-docs (docs/Dockerfile, the docs gate for `tools/ci.sh docs`).
+# The repo's Docker images: oc-linux (tools/docker/linux.Dockerfile, CI's C toolchain for
+# `tools/ci.sh linux`) and oc-docs (docs/Dockerfile, the docs gate for `tools/ci.sh docs`)
+# and oc-dev (.devcontainer/Dockerfile, the dev container; built and smoke-tested, not published).
 # Every run builds both and smoke-tests them; a PR does not publish. Push to main, the weekly
 # rebuild (fresh base image + apt security fixes) and a manual dispatch on main also publish to
 # ghcr.io/ckeller42/open-california/{oc-linux,oc-docs} as `latest` + the short sha.
 # Path-filtered, so NOT a required check.
 on:
   pull_request:
-    paths: [tools/docker/linux.Dockerfile, requirements-dev.txt, docs/Dockerfile, docs/requirements.txt, .github/workflows/images.yml]
+    paths: [tools/docker/linux.Dockerfile, requirements-dev.txt, docs/Dockerfile, docs/requirements.txt, .devcontainer/Dockerfile, .github/workflows/images.yml]
   push:
     branches: [main]
-    paths: [tools/docker/linux.Dockerfile, requirements-dev.txt, docs/Dockerfile, docs/requirements.txt, .github/workflows/images.yml]
+    paths: [tools/docker/linux.Dockerfile, requirements-dev.txt, docs/Dockerfile, docs/requirements.txt, .devcontainer/Dockerfile, .github/workflows/images.yml]
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -41,6 +42,13 @@ jobs:
           - image: oc-docs
             file: docs/Dockerfile
             smoke: doxygen --version && python -c "import sphinx; print(sphinx.__version__)"
+          - image: oc-dev   # the dev container (.devcontainer/): built and smoke-tested, never published
+            file: .devcontainer/Dockerfile
+            smoke: >-
+              printf '#include <stdio.h>\nint main(void){puts("hi");return 0;}\n' > /tmp/h.c
+              && gcc -m32 -Werror -o /tmp/h /tmp/h.c && /tmp/h
+              && python3 -c "import pytest, xdist" && doxygen --version
+              && /opt/docs/bin/python -c "import sphinx; print(sphinx.__version__)"
     env:
       IMAGE: ghcr.io/ckeller42/open-california/${{ matrix.image }}
     steps:

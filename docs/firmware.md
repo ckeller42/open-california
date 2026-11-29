@@ -1983,6 +1983,9 @@ through the crank).
 
 ## Cabin thermostat (`R_FW_THERMOSTAT_RUN`)
 
+{doc}`thermostat-controller` describes the controller algorithm with all formulas, the mode state
+machine and a worked example.
+
 The satellite can hold the cabin at a target temperature by changing the air heater's level. The
 decision is calictl's: `calictl/thermostat.py` is the Python authority (`R_THERMOSTAT_STATE`,
 `R_THERMOSTAT_CONTROL`, `R_THERMOSTAT_SESSION`), `cali_core/thermostat.c` is its C twin
@@ -2931,6 +2934,12 @@ is touched. No chip, a failed read or no screen (host, QEMU): every member `null
    once; ``device.experimental.sensors`` reports it; the boot log prints ``LOG exp: sensors on|off``.
 ```
 
+The switch is **off by default**. The web UI shows it as the *Sensors* switch in Satellite settings
+and no longer calls it experimental. The names `exp_sensors`, `/api/experimental` and
+`R_FW_EXPERIMENTAL` stay, so the switch keeps its state across an OTA update. A change of the switch
+needs station mode (`403 setup_mode` otherwise). The configured sensors, with their keys, stay in
+NVS while the switch is off. The console command `sensors on|off` sets the same flag.
+
 ## Energy counters (`R_FW_ENERGY_COUNTERS`)
 
 The requirement lives with the API: see {doc}`firmware-api` (`cali_energy.h`). Once a second the owner
@@ -3166,6 +3175,22 @@ The satellite's Energy screen derives a **House load** row from the Victron char
 and the unit's own currents; the derivation, evidence and limits are in
 [House load (derived)](business-logic/signals.md#house-load-derived).
 
+The satellite reads three kinds of external Bluetooth sensors from their adverts. It does not connect
+to them.
+
+- **Victron SmartSolar MPPT** (solar charger): battery voltage and current, solar power, yield today,
+  charge state, error code and load current.
+- **Victron Battery Sense** (and other Victron battery monitors): battery voltage and, when the
+  device sends it, a temperature.
+- **Govee thermometers** (H5074, H5075, GV5179, GV5171 and the H5101/H5102/H5174/H5177 family):
+  temperature, humidity and the sensor's own battery.
+
+The Victron adverts are the encrypted {term}`Instant Readout`; the owner enters the device's key once. The
+Govee adverts are not encrypted. This track is **off by default** and gated by the
+[Sensor switch](#sensor-switch-r_fw_experimental). A Govee thermometer can also serve as the cabin
+thermostat's reference thermometer, as its backup and as its outside thermometer: see
+[Cabin thermostat](#cabin-thermostat-r_fw_thermostat_run).
+
 `cali_core/sensors.c` (`include/cali_sensors.h`, host-tested) holds the type table, the decoders,
 the seen and configured tables, the readings and the window cadence; the NimBLE transport only
 opens the window (`scan_window`) and turns its reports into `CALI_TEV_ADV`; the runner hands those
@@ -3182,10 +3207,12 @@ to the sensors and never to the pairing SM or the session.
 
   | id | Manufacturer id | Key | Default alias (= id) | Fields |
   |---|---|---|---|---|
-  | `govee` | `0xEC88` | no | `govee` | `temp_c`, `humidity`, `battery` — 7+ data bytes: int16 °C × 100, uint16 % × 100, battery %; 5–6 bytes: 24 bits, sign bit 23, `(t / 1000) / 10` °C, `(t % 1000) / 10` %, battery `& 0x7F` (`govee_reader.py parse_govee`) |
+  | `govee` | `0xEC88` | no | `govee` | `temp_c`, `humidity`, `battery` — data = the bytes after the manufacturer id. 7 or more bytes (H5074): `temp_c` = int16 LE at data[1..2] / 100, `humidity` = uint16 LE at data[3..4] / 100, `battery` = data[5] in %. 5 or 6 bytes (H5075): a 24-bit value at data[1..3] (see below), `battery` = data[4] `& 0x7F` (`govee_reader.py parse_govee`) |
   | `govee` | `0x0001` | no | `govee` | GV5179, GV5171 and the H5101/H5102/H5174/H5177 family: data `01 01`, the 24-bit value at bytes 2–4, battery at 5; the GV5171 appends two bytes (`00 00`, ignored). The company id is shared, so only a 6- or 8-byte payload with plausible values (−40…80 °C, ≤ 100 %, battery ≤ 100) counts (`govee_reader.py` `0x0001` path) |
   | `victron_mppt` | `0x02E1`, readout type `0x01` (solar charger) | yes | `victron_mppt` | `battery_current` (A), `battery_voltage` (V), `charge_state`, `error_code`, `load_current` (A), `pv_power` (W), `yield_today_kwh` |
   | `victron_battery` | `0x02E1`, model `0xA3A4`/`0xA3A5` (Smart Battery Sense), else readout type `0x02` (battery monitor) | yes | `victron_battery` | `battery_voltage` (V), `temperature_c` (aux mode 2: aux / 100 − 273.15, else `null`) |
+
+  The 24-bit Govee value `base`: bit 23 is the sign, `t` = the lower 23 bits. `temp_c` = `(t / 1000)` (integer division) `/ 10`, negated when the sign bit is set. `humidity` = `(t % 1000) / 10`. Example: `t` = 234567 gives 23.4 °C and 56.7 %.
 
   Other `0x0001` layouts and `0x8801` (the H5179's 9-byte form) are not matched: `0x0001` is shared by unrelated devices, so only the `01 01` + 6- or 8-byte plausible form above counts. The GV5171 names itself without a `_` (`GV5171` + 4 hex digits); the model is its first 6 characters.
 - **Victron "Instant Readout"** (`victron_ble` 0.9.3 `parse_container`/`decrypt`): after the
@@ -3197,7 +3224,19 @@ to the sensors and never to the pairing SM or the session.
   u9 (0.1 A)`; battery monitor `remaining_mins u16, voltage s16 (0.01 V), alarm u16, aux u16, aux_mode
   u2, …`. All-ones (`0x7FFF` for the signed ones) = not available (`null`) for `battery_voltage`,
   `battery_current`, `yield_today_kwh`, `pv_power`, `load_current`; `temperature_c` is `null` unless
-  aux mode is 2; `charge_state`/`error_code` are emitted raw (no sentinel). The AES block comes
+  aux mode is 2; `charge_state`/`error_code` are emitted raw (no sentinel). The decode formulas:
+
+  | Field | Raw | Value | Not available when raw is |
+  |---|---|---|---|
+  | `battery_voltage` (both types) | s16 | raw / 100 V | `0x7FFF` |
+  | `battery_current` (mppt) | s16 | raw / 10 A (positive = into the battery) | `0x7FFF` |
+  | `pv_power` (mppt) | u16 | raw W | `0xFFFF` |
+  | `yield_today_kwh` (mppt) | u16 | raw × 10 Wh = raw / 100 kWh | `0xFFFF` |
+  | `load_current` (mppt) | u9 | raw / 10 A | `0x1FF` |
+  | `charge_state`, `error_code` (mppt) | u8 | the raw VE.Direct code | never |
+  | `temperature_c` (battery) | u16 aux, aux mode u2 = 2 | aux / 100 − 273.15 °C | aux mode is not 2 |
+
+  The AES block comes
   through `cali_sensors_set_aes`: on the ESP `ble_nimble.c`'s `aes128_ecb` (PSA
   `PSA_ALG_ECB_NO_PADDING`, the key imported per call and destroyed — the same code that resolves
   the unit's RPA), in the test CLI a stub. **One keystream block** = 16 payload bytes (the
@@ -3206,7 +3245,12 @@ to the sensors and never to the pairing SM or the session.
   checks the key's first byte against the last advert's check byte (`key_mismatch`); a key with the
   right first byte but a wrong rest decodes to garbage — the protocol offers no other check, so
   compare the first values with VictronConnect. The key lives only in `sens_list`: never returned
-  (`has_key` only), never logged.
+  (`has_key` only), never logged, and in no usage beacon. The owner copies the 32-digit key from
+  the VictronConnect app (the device's product info, Instant readout) and enters it once in the
+  Sensors box (see *Setup*), in `POST /api/sensors` or with `sensors add` on the console. NVS holds
+  it in plain text, like the WiFi passwords; a user who can read the flash can read it. Removing a
+  sensor drops its key from the stored list, but an older copy can remain in flash until NVS
+  reclaims that space. A Govee type has no key.
 - **Seen table:** an unconfigured advert of a known type fills one of 16 rows (type, model = the
   local name without its last `_…` part, never the MAC; rssi); a full table replaces the oldest
   row; rows older than 10 min are not reported. Never logged.
@@ -3217,28 +3261,51 @@ to the sensors and never to the pairing SM or the session.
   Alias `[a-z0-9_-]{1,16}`, unique; omitted = the type's id as its alias, refused when that type is
   already configured. A key type needs 32 hex digits whose first byte matches the advert's
   check byte.
-- **Readings:** per configured sensor the last decode and its age — `/api/state` `ext.<alias>`
-  (`{"type", fields…, "age_s"}`: `type` first, the type's id from the table above; `null`s before
-  the first reading) and the `ext` SD record above, at most
-  once a minute each. Numbers: two decimals at most, trailing zeros dropped (`cali_json_num`).
+- **Readings:** per configured sensor the last decode and its age. An advert that matches a configured
+  sensor (type, address type and address) updates its reading at once. These places show it:
+  - `/api/state` `ext.<alias>` (`{"type", fields…, "age_s"}`: `type` first, the type's id from the
+    table above; `null`s before the first reading; `age_s` = seconds since the last advert). The
+    key `ext` exists only while the switch is on.
+  - The SD log: one `ext` record `{"ev":"ext","dev":"<alias>","type":"<id>",fields…}` per sensor, at
+    most once a minute (`R_FW_DIAG_LOG`). A field that is not available is left out.
+  - The Pi: `calictl esp-ingest` turns the `ext` records into the `govee`, `victron_mppt` and
+    `victron_battery` rows, gap-filled against buspi's own readers (see
+    {doc}`raspberry-pi-setup`).
+  - LoRa: the uplink on port 2 carries the first Victron charger (current × 10, power, yield × 100,
+    charge state, error code) and the first Battery Sense (voltage × 100). Govee values do not
+    go over LoRa.
+  - The energy counters and the *House load* row use the Victron chargers' `battery_current`.
+
+  **Staleness:** the satellite never hides an old reading in `/api/state`; it only reports `age_s`.
+  `/api/sensors` sets `value` to `null` after 10 minutes without an advert (`last_seen_s` stays),
+  and drops a seen row after 10 minutes. The shared UI marks a reading older than 10 minutes with
+  "🕒 <age>". The energy counters, the House load row and the LoRa uplink treat a reading older than
+  60 s as missing. Numbers: two decimals at most, trailing zeros dropped (`cali_json_num`).
 - **Shared UI:** the calictl web UI the satellite serves places each reading by its `type`
   (`EXT_TYPES` in `app.js`): the Victron solar charger joins the **Energy** screen after the unit's
   own Solar power row ("Solar power (Victron)" in the unit's format, charge state (W · A), and
   "Solar yield today"; a non-zero error code joins the Issues row), the Victron battery sensor
   follows the second battery's current (V · °C); the Govee joins the **Vehicle** screen after the
   vehicle clock (temperature, humidity; its own battery only when below 20 %) and the Vehicle tile
-  shows its climate. Two sensors of one type carry their alias in the label. A reading older than
+  shows its climate and a warning badge while a Govee's battery is below 20 %. Two sensors of one type carry their alias in the label. A reading older than
   10 min keeps its value and adds "🕒 <age>"; `null` = "—". A type the UI does not know shows on
   the start page's **Sensors** card after the summary card (alias, raw fields, age); without one,
   or without `ext` (the flag off, buspi's `/api/state`), there is no card. `/api/sensors`' `type`
   is the same id.
+- **`/api/sensors`** (404 `disabled` while the switch is off): `GET` answers `configured` (per
+  sensor `id`, `type`, `alias`, `last_seen_s`, `value` or `null`, `has_key`), `seen` (per
+  unconfigured advert `id`, `type`, `model`, `rssi`, and `value` for a Govee, the decode of its last
+  advert, so the owner can tell sensors apart; `null` for a Victron) and `scan` (`ok` or `paused`).
+  `POST` takes one of `{"add":id,"alias"?,"key"?}`, `{"remove":id}` or `{"id":id,"alias"}` and
+  answers with the same body. Errors: `bad_alias`, `bad_key`, `key_mismatch`, `unknown_id`, `full`
+  (16 sensors), `store`. The ids are the boot-local ids above, never a MAC address.
 - **Console** (the board/QEMU probe and the host e2e's path): `sensors` prints `SENSORS {…}` (the
   `/api/sensors` object: `configured`, `seen`, `scan`); `sensors on|off` sets the flag as
   `POST /api/experimental` does; `sensors add <id> [alias|-] [key|-]` / `sensors remove <id>` answer
   `LOG sensors ok` / `LOG sensors err <code>` (`CALI_SENS_E_*`). The host build prints every
   diagnostics record as `REC <body>`.
 - **Setup (Satellite settings' Sensors box, EN + DE):** shown while the flag is on, it polls
-  `GET /api/sensors` every 10 s (each GET kicks a window). Configured rows show the type, the alias,
+  `GET /api/sensors` every 10 s (each GET kicks a window). Configured rows show the type, the {term}`alias <Sensor alias>`,
   up to three readings with their units (°C, %, V, W, kWh, A — fields without a clear unit, and a
   Govee's own battery, are left to the shared UI) and the age, then **Rename** (an inline name field prefilled with the alias +
   Save/Cancel; posts `{"id","alias"}`) and **Remove**, which asks in the page ("Remove <alias>?" with
