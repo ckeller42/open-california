@@ -13,7 +13,11 @@
  * from IDF's own sdspi_host_remove_device: it re-configures its CS pin (GPIO4, still reserved as an
  * output by its own sdspi_host_init_device) as an input, which gpio_config flags. It is a warning
  * only (esp_driver_gpio "we just give a warning"), the same on the remount; nothing else owns GPIO4
- * on the CoreS3 (BSP_SD_SPI_CS). */
+ * on the CoreS3 (BSP_SD_SPI_CS).
+ *
+ * The flash log (R_FW_FLASH_LOG): LittleFS on the `log` partition at /flog, the store while no card
+ * is usable (card first). Internal flash, not the SPI bus: no display lock for it. No partition (an
+ * older table): flash state none, the card log as before. A failed mount formats once at boot. */
 #include "cali_sdcard_esp.h"
 
 #include <inttypes.h>
@@ -21,8 +25,9 @@
 #include "bsp/esp-bsp.h"
 #include "driver/sdspi_host.h"
 #include "esp_heap_caps.h"
+#include "esp_littlefs.h"
+#include "esp_partition.h"
 #include "esp_vfs_fat.h"
-#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
@@ -35,6 +40,9 @@
 
 #define MOUNT_POINT "/sdcard"
 #define LOG_DIR MOUNT_POINT "/log"
+#define FLOG_MOUNT "/flog"
+#define FLOG_DIR FLOG_MOUNT "/log"
+#define FLOG_LABEL "log"
 #define QUEUE_LEN 64                    /* ~16 KB of PSRAM: minutes of notifies, a whole snapshot burst */
 #define RETRY_MS (5u * 60u * 1000u)     /* no card-detect pin: try again every 5 min */
 #define SYNC_MS 10000u                  /* fflush + fsync: a power cut loses <= 10 s */
@@ -50,6 +58,10 @@ static int s_powered;
 static int s_last_state = -1;   /* log each state change once, not every 5-min retry */
 static uint64_t s_next_try;     /* the next mount attempt while unmounted */
 static uint64_t s_last_fail;    /* uptime of the last write/fsync failure (0 = none) */
+static enum { STORE_NONE, STORE_SD, STORE_FLASH } s_store;   /* the store cali_sdlog has open */
+static const esp_partition_t *s_flog_part;   /* the `log` partition (NULL: an older table) */
+static int s_flog_mounted;
+static int s_flog_last = -1;    /* like s_last_state, for the flog: lines */
 
 static int put(const cali_sdlog_rec_t *r) { return xQueueSend(s_q, r, 0) == pdTRUE ? 0 : -1; }
 
@@ -65,21 +77,74 @@ static void set_state(int st) {
     }
 }
 
-/* Above FULL_PCT used: drop the oldest segments (never the open one). Display lock held. */
+static esp_err_t flog_info(uint64_t *total, uint64_t *freeb) {
+    size_t t = 0, used = 0;
+    esp_err_t e = esp_littlefs_info(FLOG_LABEL, &t, &used);
+    *total = t;
+    *freeb = t - used;
+    return e;
+}
+
+/* Above FULL_PCT used: drop the oldest segments of the open store (never the open one). Card: display
+ * lock held. */
 static void prune(void) {
     uint64_t total = 0, freeb = 0;
-    while (esp_vfs_fat_info(MOUNT_POINT, &total, &freeb) == ESP_OK && total &&
-           (total - freeb) * 100 > total * FULL_PCT && cali_sdlog_delete_oldest() == 0) {
+    while ((s_store == STORE_FLASH ? flog_info(&total, &freeb) : esp_vfs_fat_info(MOUNT_POINT, &total, &freeb)) ==
+               ESP_OK &&
+           total && (total - freeb) * 100 > total * FULL_PCT && cali_sdlog_delete_oldest() == 0) {
     }
 }
 
+/* device.flog from the mount and the open store; one log line per state change. */
+static void flog_report(void) {
+    uint64_t total = 0, freeb = 0;
+    int st = !s_flog_part ? CALI_FLOG_NONE
+             : !s_flog_mounted ? CALI_FLOG_ERROR
+             : s_store == STORE_FLASH ? CALI_FLOG_OK : CALI_FLOG_IDLE;
+    if (st >= CALI_FLOG_IDLE) (void)flog_info(&total, &freeb);
+    cali_sdlog_flash(st, (uint32_t)(total >> 10), (uint32_t)(freeb >> 10));
+    if (st != s_flog_last) {
+        static const char *const NAME[] = {"none", "error", "idle", "ok"};
+        cali_log("flog: %s (%" PRIu32 " of %" PRIu32 " KB free)", NAME[st], (uint32_t)(freeb >> 10),
+                 (uint32_t)(total >> 10));
+        s_flog_last = st;
+    }
+}
+
+/* Mount LittleFS on the `log` partition. Only at boot: no partition = none for good, and a failed
+ * mount formats the partition once. A retry (after an error) never formats. */
+static void flog_mount(int boot) {
+    if (boot) {
+        s_flog_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_LITTLEFS, FLOG_LABEL);
+        if (!s_flog_part) {
+            cali_log("flog: none (no log partition)");
+            s_flog_last = CALI_FLOG_NONE;
+            cali_sdlog_flash(CALI_FLOG_NONE, 0, 0);
+            return;
+        }
+    }
+    const esp_vfs_littlefs_conf_t c = {.base_path = FLOG_MOUNT, .partition_label = FLOG_LABEL,
+                                       .format_if_mount_failed = false, .dont_mount = false};
+    esp_err_t e = esp_vfs_littlefs_register(&c);
+    if (e == ESP_FAIL && boot) {   /* ESP_FAIL: lfs_mount itself failed; no memory etc. never formats */
+        cali_log("flog: mount: %s, formatting", esp_err_to_name(e));
+        e = esp_littlefs_format(FLOG_LABEL);
+        if (e == ESP_OK) e = esp_vfs_littlefs_register(&c);
+    }
+    if (e != ESP_OK && boot) cali_log("flog: mount: %s", esp_err_to_name(e));   /* a retry stays quiet */
+    s_flog_mounted = e == ESP_OK;
+}
+
 static void unmount(void) {
-    cali_sdlog_close();
+    if (s_store == STORE_SD) {
+        cali_sdlog_close();
+        s_store = STORE_NONE;
+    }
     if (s_card) (void)esp_vfs_fat_sdcard_unmount(MOUNT_POINT, s_card);   /* the GPIO[4] warning: above */
     s_card = NULL;
 }
 
-/* Display lock held. */
+/* Mount only; select_store opens the log. Display lock held. */
 static void mount(void) {
     esp_err_t e;
     if (!s_powered) {   /* AW9523 P0.4 + AXP2101 ALDO4 3.3 V; idempotent, so once is enough */
@@ -100,29 +165,69 @@ static void mount(void) {
         /* ESP_FAIL: a card answered but holds no usable FAT; anything else: no card (timeouts) */
         if (s_last_state != (e == ESP_FAIL ? CALI_SD_ERROR : CALI_SD_ABSENT)) cali_log("sd: mount: %s", esp_err_to_name(e));
         set_state(e == ESP_FAIL ? CALI_SD_ERROR : CALI_SD_ABSENT);
-        return;
     }
+}
+
+/* The card's log is to be the open store: open it (seq floor: cali_sdlog_open), prune, room check. */
+static void card_open(void) {
+    bsp_display_lock(0);
     if (cali_sdlog_open(LOG_DIR) != 0) {
         unmount();
         set_state(CALI_SD_ERROR);
+        bsp_display_unlock();
         return;
     }
+    s_store = STORE_SD;
     prune();
     uint64_t total = 0, freeb = 0;   /* still full after pruning (not our files): no room to log */
     if (esp_vfs_fat_info(MOUNT_POINT, &total, &freeb) == ESP_OK && freeb < (uint64_t)CALI_SDLOG_SEGMENT_BYTES) {
         cali_log("sd: card full (not by the log), not logging");
         unmount();
         set_state(CALI_SD_ERROR);
-        return;
+    } else {
+        set_state(CALI_SD_OK);
     }
-    set_state(CALI_SD_OK);
+    bsp_display_unlock();
+}
+
+/* Card first: the card when mounted, else the flash log, else nothing. cali_sdlog_open() only when the
+ * store changes (a card retry while the flash log is open leaves it open). Not with the display lock
+ * held: the flash part runs without it. */
+static void select_store(void) {
+    if (s_card && s_store != STORE_SD) {
+        if (s_store == STORE_FLASH) cali_sdlog_close();
+        s_store = STORE_NONE;
+        card_open();   /* fails: unmounted, falls through to the flash log */
+    }
+    if (!s_card && s_flog_mounted && s_store != STORE_FLASH) {
+        if (cali_sdlog_open(FLOG_DIR) == 0) {
+            s_store = STORE_FLASH;
+            prune();
+        } else {
+            cali_log("flog: open failed");
+            (void)esp_vfs_littlefs_unregister(FLOG_LABEL);
+            s_flog_mounted = 0;   /* retried with the card, every RETRY_MS */
+        }
+    }
+    flog_report();
 }
 
 /* A write or fsync failed: the card was pulled or broke. Remount at once (that sets the state:
  * absent for a pulled card) — but a second failure within RETRY_MS (a card that mounts but cannot
- * be written) is an error and waits out RETRY_MS, never a remount storm under the display lock. */
+ * be written) is an error and waits out RETRY_MS, never a remount storm under the display lock.
+ * The caller then calls select_store (outside the lock): the remounted card, else the flash log.
+ * The flash log: closed and unmounted, remounted (never formatted) on the retry cadence. */
 static void io_failed(const char *what) {
     uint64_t now = cali_uptime_ms();
+    if (s_store == STORE_FLASH) {   /* never a format here: close, remount on the retry cadence */
+        cali_log("flog: %s failed", what);
+        cali_sdlog_close();
+        s_store = STORE_NONE;
+        (void)esp_vfs_littlefs_unregister(FLOG_LABEL);
+        s_flog_mounted = 0;
+        s_next_try = now + RETRY_MS;
+        return;
+    }
     int again = s_last_fail && now - s_last_fail < RETRY_MS;
     cali_log("sd: %s failed%s", what, again ? " again, retry in 5 min" : ", remounting");
     s_last_fail = now;
@@ -133,45 +238,70 @@ static void io_failed(const char *what) {
     cali_diag_evt("sd", "\"err\":\"%s\",\"again\":%s", what, again ? "true" : "false");   /* lands if remounted */
 }
 
+/* Card I/O holds the display lock (shared SPI bus); flash I/O never does. */
+static void lock(int card) {
+    if (card) bsp_display_lock(0);   /* 0 = wait: the card's I/O must not interleave an LCD flush */
+}
+static void unlock(int card) {
+    if (card) bsp_display_unlock();
+}
+
 static void sd_task(void *arg) {
     (void)arg;
     uint64_t last_sync = 0;
     int dirty = 0;
     cali_sdlog_rec_t r;
+    flog_mount(1);
     for (;;) {
         uint64_t now = cali_uptime_ms();
-        if (!s_card && now >= s_next_try) {
+        int flog_retry = s_flog_part && !s_flog_mounted;
+        if ((!s_card || flog_retry) && now >= s_next_try) {
             s_next_try = now + RETRY_MS;
-            bsp_display_lock(0);   /* 0 = wait: the card's init must not interleave an LCD flush */
-            mount();
-            bsp_display_unlock();
+            if (!s_card) {
+                lock(1);
+                mount();
+                unlock(1);
+            }
+            if (flog_retry) flog_mount(0);
+            select_store();
         }
-        if (s_card && cali_sdlog_page_pending()) {   /* GET /api/log: a page the owner task asked for */
-            /* ponytail: the page read holds the display lock (shared SPI bus) for up to ~1 s every 5 min */
-            bsp_display_lock(0);
+        int card = s_store == STORE_SD;
+        if (s_store != STORE_NONE && cali_sdlog_page_pending()) {   /* GET /api/log: a page the owner task asked for */
+            /* ponytail: on the card the page read holds the display lock for up to ~1 s every 5 min */
+            lock(card);
             cali_sdlog_page_serve();
-            bsp_display_unlock();
+            unlock(card);
         }
         int got = xQueueReceive(s_q, &r, pdMS_TO_TICKS(WAIT_MS)) == pdTRUE;
-        if (got && s_card) {
-            bsp_display_lock(0);
-            for (int n = 0; got && s_card && n < BATCH; n++) {
+        if (got && s_store != STORE_NONE) {
+            int failed = 0;
+            lock(card);
+            for (int n = 0; got && n < BATCH; n++) {
                 int rc = cali_sdlog_write(&r);
-                if (rc < 0) io_failed("write");
-                else if (rc == 1) {   /* a new segment: room check, fresh free space */
+                if (rc < 0) {
+                    io_failed("write");
+                    failed = 1;   /* the store is closed (a remounted card is not open yet) */
+                    break;
+                }
+                if (rc == 1) {   /* a new segment: room check, fresh free space */
                     prune();
-                    set_state(CALI_SD_OK);
+                    if (card) set_state(CALI_SD_OK);
+                    else flog_report();
                 }
                 dirty = 1;
                 got = n + 1 < BATCH && xQueueReceive(s_q, &r, 0) == pdTRUE;
             }
-            bsp_display_unlock();
+            unlock(card);
+            if (failed) select_store();   /* the remounted card, or the flash log at once */
         }
         now = cali_uptime_ms();
-        if (dirty && s_card && now - last_sync >= SYNC_MS) {
-            bsp_display_lock(0);
-            if (cali_sdlog_sync() != 0) io_failed("fsync");
-            bsp_display_unlock();
+        card = s_store == STORE_SD;
+        if (dirty && s_store != STORE_NONE && now - last_sync >= SYNC_MS) {
+            lock(card);
+            int failed = cali_sdlog_sync() != 0;
+            if (failed) io_failed("fsync");
+            unlock(card);
+            if (failed) select_store();
             last_sync = now;
             dirty = 0;
         }
