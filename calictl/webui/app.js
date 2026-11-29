@@ -23,6 +23,7 @@
  * The satellite's SD log card (firmware device.sd, R_FW_SD_LOG), its own resources (device.res) and
  * its own battery (device.battery, R_FW_BATTERY; each member null when unknown).
  * @typedef {{state: string, total_mb: number|null, free_mb: number|null, last_seq: number|null, dropped: number}} SatSd
+ * @typedef {{state: string, total_kb: number|null, free_kb: number|null}} SatFlog  device.flog (R_FW_FLASH_LOG)
  * @typedef {{heap_free_kb: number|null, heap_min_kb: number|null, psram_free_kb: number|null, cpu_pct: number|null}} SatRes
  * @typedef {{pct: number|null, mv: number|null, usb: boolean|null, charging: boolean|null, runtime_min: number|null}} SatBattery
  * @typedef {{source: string, synced: boolean, boot: number}} SatTime
@@ -55,7 +56,7 @@
  * @property {boolean} [ux]                 send usage beacons (POST /api/ux, R_UX_TELEMETRY); calictl: CALICTL_UX, satellite: device.ux.enabled
  * @property {{ages: Record<string, number>, version: number|null}} [remote]  set only by adaptSatellite() for remote.js's body: each function's age in s, an unknown uplink version
  * @property {boolean} [satellite]          set only by semantics.js adaptSatellite(): the ESP32 satellite (raw /api/state; controls live when the firmware reports device.control.writes, except the roof)
- * @property {{fw: string|null, uptime_ms: number|null, wifi: ?SatWifi, link_up: boolean, link_ready: boolean, link_rest?: boolean, rest_next_s?: number|null, link_redial?: boolean, sd?: ?SatSd, res?: ?SatRes, battery?: ?SatBattery, time?: ?SatTime, ota?: ?SatOta, display?: ?SatDisplay, auto_camper?: ?{enabled: boolean, state: string}, pi_wake?: ?SatPiWake, ble?: ?{mode: string, idle_min?: number, rest_poll_min?: number}, experimental?: boolean, lora_on?: boolean|null, lora?: ?SatLora, hub?: ?{configured: boolean, online: boolean, last_pub_s: number|null, error?: string|null, reason?: string|null, app_url?: string}, setup?: ?{pending: boolean}}} [sat]  satellite-only device rows (adaptSatellite passthrough) for Device status + Satellite settings
+ * @property {{fw: string|null, uptime_ms: number|null, wifi: ?SatWifi, link_up: boolean, link_ready: boolean, link_rest?: boolean, rest_next_s?: number|null, link_redial?: boolean, sd?: ?SatSd, flog?: ?SatFlog, res?: ?SatRes, battery?: ?SatBattery, time?: ?SatTime, ota?: ?SatOta, display?: ?SatDisplay, auto_camper?: ?{enabled: boolean, state: string}, pi_wake?: ?SatPiWake, ble?: ?{mode: string, idle_min?: number, rest_poll_min?: number}, experimental?: boolean, lora_on?: boolean|null, lora?: ?SatLora, hub?: ?{configured: boolean, online: boolean, last_pub_s: number|null, error?: string|null, reason?: string|null, app_url?: string}, setup?: ?{pending: boolean}}} [sat]  satellite-only device rows (adaptSatellite passthrough) for Device status + Satellite settings
  */
 /**
  * The broad union of every function's interpreted leaves (semantics.py). A given `STATE[fn]` only
@@ -2315,12 +2316,20 @@ function uptimeText(ms) {
   return tf("{d} d {h} h", { d: Math.floor(h / 24), h: h % 24 });
 }
 
-/** The SD log's line. @param {SatSd} sd @returns {string} */
-function sdText(sd) {
+/** The SD log's line; without a card it adds the internal flash log (device.flog, absent on old firmware).
+ * @param {SatSd} sd @param {?SatFlog} [flog] @returns {string} */
+function sdText(sd, flog) {
   /** @param {number|null} mb */
   const gb = (mb) => ((mb || 0) / 1024).toFixed(1);
   const parts = [sd.state === "ok" ? tf("SD {free} of {total} GB free", { free: gb(sd.free_mb), total: gb(sd.total_mb) })
     : /** @type {string} */ (t(sd.state === "error" ? "SD card error" : "No SD card"))];
+  if (sd.state !== "ok" && flog) {
+    if (flog.state === "ok") {
+      // MB with one decimal; the German UI writes the decimal comma
+      const mb = (/** @type {number|null} */ kb) => { const v = ((kb || 0) / 1024).toFixed(1); return LANG === "de" ? v.replace(".", ",") : v; };
+      parts.push(tf("Internal log {free} of {total} MB free", { free: mb(flog.free_kb), total: mb(flog.total_kb) }));
+    } else if (flog.state === "error") parts.push(/** @type {string} */ (t("Internal log error")));
+  }
   if (sd.dropped > 0) parts.push(tf("{n} records dropped", { n: sd.dropped }));
   return parts.join(" · ");
 }
@@ -2409,7 +2418,7 @@ function renderDeviceStatus() {
     const tm = sat.time;   // the clock the SD log stamps with (R_FW_TIME); its boot number only in Diagnostics ›
     if (tm) card.appendChild(sumRow(/** @type {string} */ (t("Clock")), /** @type {string} */ (t(SAT_CLOCK[tm.source === "none" || tm.source === "unit"
       ? tm.source : tm.synced ? "synced" : "waiting"]))));
-    if (sat.sd) card.appendChild(sumRow(/** @type {string} */ (t("Storage")), sdText(sat.sd)));
+    if (sat.sd) card.appendChild(sumRow(/** @type {string} */ (t("Storage")), sdText(sat.sd, sat.flog)));
     const batt = sat.battery && batteryText(sat.battery);
     if (batt) card.appendChild(sumRow(/** @type {string} */ (t("Battery")), batt));
     dsButtons(card, [[/** @type {string} */ (t("Satellite settings ›")), () => goto("satsettings")],
