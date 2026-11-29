@@ -378,20 +378,35 @@ only needs to span the write window:
 
 ````{spec} One-shot arm of a control write
 :id: S_ARCH_ONE_SHOT_ARM_STATES
-:links: R_ACTUATE_ARM
+:links: R_ACTUATE_ARM, R_POST_WRITE_CHECK, R_PERSISTENT_SESSION
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Disconnected
-  Disconnected --> Connected: connect + handshake + subscribe-all
-  Connected --> Armed: start 1003 heartbeat (+1 BE at 0.6 s) (R_ACTUATE_ARM)
-  Armed --> Written: write control frame (with response)
-  Written --> Latched: unit acts — load holds
-  Latched --> Idle: stop heartbeat + disconnect
-  Idle --> [*]
-  note right of Latched: one-shot arm, not a dead-man — the load stays on after the heartbeat stops
+  [*] --> Connecting : actuate (CLI, one session)
+  [*] --> Writing : persistent session (arm=False), heartbeat already ticking
+  Connecting --> Failed : 3 tries without a link, ConnectionUnavailable
+  Connecting --> Failed : not paired
+  Connecting --> Handshake : connected
+  Handshake --> Armed : version and auth reads, subscribe-all, heartbeat starts
+  Armed --> Writing : ARM_DELAY_S passed (R_ACTUATE_ARM)
+  Writing --> Writing : preface, frame, follow after FOLLOW_DELAY_S
+  Writing --> Cleanup : a write raises
+  Writing --> Cleanup : no state char or verify off
+  Writing --> Readback : all frames written
+  Readback --> Cleanup : SETTLE_S, state char read and decoded (R_POST_WRITE_CHECK)
+  Readback --> Cleanup : the read raises
+  Cleanup --> [*] : heartbeat stopped, disconnect (CLI path only)
+  Failed --> [*]
+  note right of Cleanup
+    one-shot arm, not a dead-man: the unit's load stays on after the heartbeat stops
+  end note
 ```
 ````
+
+Source: `calictl/device.py: Device.actuate()`, `_session()`, `_arm()`, `_handshake()`,
+`_actuate_on()`. A weak handshake (fewer than 2 auth reads or no subscription) only logs a warning
+and writes anyway. The web UI's writes go through the persistent session (`arm=False`): no handshake,
+no new heartbeat and no disconnect.
 
 The state-char **readback is a write-through echo, never proof of actuation** — trust a human at the
 device, or the unit's genuine `1502` notifications. Full per-step sequence diagrams (the table in section 6: connect,
