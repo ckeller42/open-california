@@ -158,6 +158,16 @@ Full GATT service/characteristic map, software-version fields and the equipment 
   It joins your WiFi through its own setup hotspot and serves a status page and the calictl UI with
   live controls on your home network (never over the setup hotspot) — **[How to set up a new satellite](https://ckeller42.github.io/open-california/howto-esp-first-flash.html)** (first flash over USB), then **[How to put the ESP32 satellite on your WiFi](https://ckeller42.github.io/open-california/howto-esp-wifi-setup.html)**, then **[How to run the satellite on its own](https://ckeller42.github.io/open-california/howto-esp-standalone.html)** (power, updates over WiFi, SD log, HTTPS).
 
+- **External sensors (Victron, Govee)** — the satellite reads Victron SmartSolar and Battery Sense
+  over Bluetooth (it decrypts their Instant Readout adverts with a key you enter once) and shows
+  solar power, yield, battery voltage and battery temperature on the Energy screen. It also reads
+  Govee thermometers (temperature, humidity, battery) on the Vehicle screen. The readings go to the
+  SD log, to the Pi and, for Victron, over LoRa. Off by default: the *Sensors* switch in the
+  satellite settings. See **[External sensors](https://ckeller42.github.io/open-california/firmware.html#external-sensors-r-fw-sensors)**.
+- **Cabin thermostat (experimental)** — the satellite heats the cabin to a target temperature: it
+  reads a Govee thermometer and sets the air heater level with a PI controller, with a lead on the
+  temperature rise, an outside-temperature feed-forward, safety stops (overheat, a low second
+  battery) and start checks (ignition off, camping mode or shore power). It ships disabled. See **[Cabin thermostat: controller algorithm](https://ckeller42.github.io/open-california/thermostat-controller.html)**.
 - **Remote over LoRaWAN** — the satellite sends a few numbers (batteries, water, solar, the
   cooler) over LoRaWAN to The Things Network, and the Open California remote app shows them on
   your phone, with no router or Pi in the van. See **[How to read your van from anywhere with LoRa](https://ckeller42.github.io/open-california/howto-lora-remote-setup.html)**.
