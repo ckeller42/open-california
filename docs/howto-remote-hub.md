@@ -23,7 +23,7 @@ Blue is the internet path: the satellite and the app exchange sealed frames thro
 
 ````{spec} Remote hub system context
 :id: S_HUB_CONTEXT_FLOW
-:links: R_UI_REMOTE_APP, R_FW_LORA
+:links: R_FW_REMOTE_HUB, R_HUB_BRIDGE, R_UI_REMOTE_APP, R_FW_LORA
 
 ```mermaid
 flowchart LR
@@ -112,7 +112,7 @@ the keys into the satellite, the phones and the Worker (see [The van setup in on
 
 ````{spec} Remote hub infrastructure setup
 :id: S_HUB_INFRA_SEQ
-:links: R_UI_REMOTE_APP
+:links: R_HUB_INFRA, R_HUB_BRIDGE
 
 ```mermaid
 sequenceDiagram
@@ -382,7 +382,7 @@ first: the hold that wakes the screen does not count.
 
 ````{spec} Remote hub setup order
 :id: S_HUB_SETUP_ORDER_SEQ
-:links: R_UI_REMOTE_APP, R_FW_LORA_SETUP, R_FW_PAIRING_WIZARD
+:links: R_FW_REMOTE_HUB, R_FW_FIRST_FLASH, R_FW_PAIRING_WIZARD, R_FW_LORA_SETUP, R_UI_REMOTE_APP
 
 ```mermaid
 sequenceDiagram
@@ -479,7 +479,7 @@ Steps 2 to 4 of section 5, and the first command over the hub.
 
 ````{spec} Remote hub van setup and first command
 :id: S_HUB_VAN_SEQ
-:links: R_UI_REMOTE_APP
+:links: R_FW_REMOTE_HUB, R_UI_REMOTE_APP
 
 ```mermaid
 sequenceDiagram
@@ -628,7 +628,7 @@ The steps above, in order.
 
 ````{spec} Remote hub rekey
 :id: S_HUB_REKEY_SEQ
-:links: R_UI_REMOTE_APP
+:links: R_FW_REMOTE_HUB, R_HUB_INFRA
 
 ```mermaid
 sequenceDiagram

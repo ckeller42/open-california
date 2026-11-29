@@ -69,7 +69,7 @@ Who does what, from the download to the first screen.
 
 ````{spec} First flash of the satellite
 :id: S_HOWTO_ESP_FIRST_FLASH_SEQ
-:links: R_FW_WIFI_PROVISION
+:links: R_FW_FIRST_FLASH, R_FW_WIFI_PROVISION
 
 ```mermaid
 sequenceDiagram

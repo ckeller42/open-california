@@ -46,9 +46,21 @@ bench against the mock unit. The dated rows are in the
 
 ## Three test tiers
 
+```{eval-rst}
+.. req:: The firmware is tested in tiers without the van
+   :id: R_FW_TEST_TIERS
+   :status: draft
+
+   The firmware's behaviour is tested in tiers that need no van: the host tier (the C code on the
+   NimBLE Linux port against the Bumble fake unit, and the web endpoints over a scripted fake WiFi), the
+   sim tier (the ESP-only drivers over a virtual clock and strict device fakes), the QEMU tier (the real
+   esp32s3 image) and the board tier (a CoreS3 on the bench against the mock unit). Each tier lists what
+   it proves and what it cannot prove. The van is the last step.
+```
+
 ````{spec} The three firmware test tiers
 :id: S_FW_TEST_TIERS_FLOW
-:links: R_FAKE_UNIT_FIDELITY, R_FW_SESSION, R_FW_LORA
+:links: R_FW_TEST_TIERS, R_FAKE_UNIT_FIDELITY
 
 ```mermaid
 flowchart LR
@@ -1025,6 +1037,18 @@ path; a normal update is `curl -X POST http://<esp>/api/ota -d '{"action":"insta
 button). A **new** board gets `cali_fw_full.bin` (the merged image `firmware-build` makes with
 `esptool merge-bin @flash_args`; it erases NVS) from the same release:
 [How to set up a new satellite](howto-esp-first-flash.md).
+
+```{eval-rst}
+.. req:: A new board is flashed from the browser with one release file
+   :id: R_FW_FIRST_FLASH
+   :status: draft
+
+   Every ``esp-latest`` and ``esp-stable`` release carries ``cali_fw_full.bin``, the merged image
+   (bootloader, partition table, otadata and app) that is written at ``0x0``. A new board gets it over
+   USB from a Chromium browser with esptool-js, or with ``esptool write_flash 0x0``, with no toolchain.
+   The image erases NVS, so it is only for a new or wiped board. After the reset the board boots
+   without a saved WiFi and shows the setup hotspot QR (``R_FW_WIFI_PROVISION``).
+```
 
 **Memory.** `sdkconfig.defaults` puts mbedTLS (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`, its 16 KB TLS
 record buffer) and the lwIP/WiFi buffers (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, 8 static WiFi TX
@@ -2066,6 +2090,43 @@ The status screen has one hidden second screen, for the LoRa setup ([LoRaWAN tel
 The satellite can publish its state to an MQTT broker and take API requests from the remote app
 through it, so the app reaches the van from anywhere. Owner setup and operation:
 [How to set up the remote hub](howto-remote-hub.md).
+
+```{eval-rst}
+.. req:: The satellite reaches the remote app through a sealed MQTT hub
+   :id: R_FW_REMOTE_HUB
+   :status: draft
+
+   With a hub config (KV ``hub_cfg``, ``POST /api/hub`` in station mode only) the satellite connects
+   to the broker over ``wss://`` as the van login, publishes ``oc/<van>/online`` (last will ``0``) and
+   the sealed ``/api/state?hub=1`` on ``oc/<van>/state`` (retained, every 30 s), and answers sealed
+   requests from ``oc/<van>/req`` on ``oc/<van>/res``. Every frame is AES-128-GCM with the per-van data
+   key that the satellite makes (KV ``hub_key``) and shows only in the hub QR. A replay ring per
+   direction and the 120 s time check guard requests; without SNTP time only ``GET`` runs. Over the
+   hub only ``GET /api/*`` and ``POST /api/command`` reach the router, every other request answers
+   ``403 local_only``. **New data key** (``POST /api/hub_key``, station mode only) replaces the data
+   key and resets ``lora_cmd_ctr``. Without a hub config nothing of this runs.
+
+.. req:: The bridge seals the van's LoRa uplinks for the hub
+   :id: R_HUB_BRIDGE
+   :status: draft
+
+   The bridge (``bridge/src/index.js``, a Cloudflare Worker) accepts only ``POST /ttn`` with the
+   ``X-OC-Secret`` header equal to its ``WEBHOOK_SECRET``, and fails closed (500) when that secret, the
+   32-hex ``HUB_KEY`` or ``DEV_ID`` is missing or a placeholder. It forwards only uplinks of the van's
+   own device on FPort 2, 3 and 4 (never the key transfer on FPort 12), seals each one with the data
+   key as direction 3 and publishes it retained on ``oc/<van>/lora/<fport>``. It logs no payload and no
+   secret.
+
+.. req:: The owner sets the hub services up with one login per role
+   :id: R_HUB_INFRA
+   :status: draft
+
+   The hub runs on services that the owner sets up (:doc:`howto-remote-hub`): a broker with three
+   logins (``van``, ``app``, ``bridge``), each limited to the topics of ``oc/<van>/`` that it needs;
+   the bridge with its secrets set through ``wrangler secret put``, never in a file; a TTN webhook to
+   the bridge with the ``X-OC-Secret`` header; and the remote app on GitHub Pages, deployed only from
+   a ``remote-v*`` tag through the ``remote-app`` environment.
+```
 
 - **Client:** `cali_hub/hub_esp.c` (esp-mqtt over `wss://`, the CA bundle checks the broker; the same
   URL as the app). Topics `oc/<van>/online` (last will `0`, retained `1` on connect), `oc/<van>/state`
