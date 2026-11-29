@@ -1666,6 +1666,48 @@ does not erase NVS (`nvs` keeps its offset), so the bonds and the WiFi credentia
 boot after it formats the `log` partition (see above). A satellite that has had only OTA updates
 keeps the old table: it shows `device.flog.state` `none`, and its SD log works as before.
 
+### Log store states
+
+`````{spec} Log store selection states
+:id: S_FW_LOG_STORE_STATES
+:links: R_FW_SD_LOG, R_FW_FLASH_LOG
+
+```mermaid
+stateDiagram-v2
+  [*] --> NONE : boot, flash log mounted (formatted once if needed)
+  NONE --> SD : card mounts and its log opens, room for a segment
+  NONE --> FLASH : no card, flash log mounted and its log opens
+  NONE --> NONE : no card and no flash log, retry every 5 min
+  FLASH --> SD : retry, a card mounts and its log opens
+  FLASH --> NONE : flash write or fsync fails, unmounted, retry in 5 min
+  SD --> SD : write or fsync fails once, card remounted and reopened
+  SD --> FLASH : card pulled, broken or full, flash log opens
+  SD --> NONE : card fails, no flash log
+```
+`````
+
+Source: `firmware/components/cali_sdcard/sdcard_esp.c: select_store()`, `card_open()`, `io_failed()`,
+`flog_mount()`, `sd_task()`; the state is `s_store` (`STORE_NONE`, `STORE_SD`, `STORE_FLASH`). The
+reported states derive from it: `device.sd.state` (`cali_sd_state_e`) and `device.flog.state`
+(`cali_flog_state_e`, `flog_report()`).
+
+| Store | Event (guard) | Next store | `sd.state` / `flog.state` after it |
+|---|---|---|---|
+| any but `SD` | `select_store()` with a mounted card | `SD`, or the fallback when `card_open()` fails | `ok`; `error` when the log does not open or the card has less than a segment free (then unmounted) |
+| `NONE` | `select_store()` with no card, flash log mounted | `FLASH`; open fails: `NONE`, flash unmounted | `flog` `ok`; open fails: `flog` `error` |
+| `SD` | write or fsync fails, the first time in 5 min | remount: `SD` when the card is back, else the flash log | `absent` for a pulled card, `error` for a card without FAT |
+| `SD` | write or fsync fails again within 5 min | `FLASH` or `NONE` | `error`, retry in 5 min |
+| `FLASH` | write or fsync fails | `NONE` | `flog` `error`, remount (never a format) every 5 min |
+| `NONE`, `FLASH` | every 5 min with no card | mount the card, remount the flash log, `select_store()` | |
+
+Invariants:
+
+- The card wins: a mounted card with an open log is always the store; the flash log is the store only
+  without a usable card.
+- Only the boot mount formats the flash partition; a retry never formats.
+- `flog.state` `none` (no `log` partition) is final for the boot.
+- Card I/O holds the display lock; flash I/O never does.
+
 ## Auto camper mode (`R_FW_AUTO_CAMPER`)
 
 calictl serve's "restore camping after you park" (`docs/business-logic/auto-camper-mode.md`) on the
