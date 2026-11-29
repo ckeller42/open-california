@@ -15,7 +15,8 @@
  *    segment's last complete line (truncating a line cut by a power loss), delete the oldest segment
  *    above 90 % full, ``fsync`` at least every 10 s, and never block the owner task (a bounded queue;
  *    overflow drops and counts). A missing or unreadable card never aborts or reboots the firmware: it
- *    retries the mount every 5 min. ``/api/state`` reports ``device.sd``
+ *    retries the mount every 5 min, and the records go to the flash log (``R_FW_FLASH_LOG``) while the
+ *    card is not usable. ``/api/state`` reports ``device.sd``
  *    ``{state: absent|error|ok, total_mb, free_mb, dropped}`` (``last_seq`` with ``?diag=1``), shown as a
  *    Storage row in the shared UI's Device status card, EN + DE.
  *
@@ -27,8 +28,25 @@
  *    ``GET /api/log?since=<seq>&max=<n>`` shall answer the complete log records with ``seq > since``
  *    in seq order across segments, at most ``max`` (default 2000) and what fits the page buffer, then
  *    a trailer ``{"next", "more", "boot", "lost"}`` (``lost`` = seqs in deleted segments, the page
- *    resuming from the oldest one); never a half-written line. The card is read only by the SD task;
- *    no card = 503 with a JSON error.
+ *    resuming from the oldest one); never a half-written line. The log is read only by the SD task;
+ *    it reads the active store (the card, or the flash log while no card is usable). No card and no
+ *    flash log = 503 with a JSON error.
+ *
+ * .. req:: Without a usable SD card, the satellite keeps the same log in its own flash
+ *    :id: R_FW_FLASH_LOG
+ *    :status: implemented
+ *    :tags: esp32, flash, log
+ *
+ *    The firmware shall keep the records of ``R_FW_SD_LOG`` (same format, 1 MB segments, the same
+ *    90 % prune rule) in a LittleFS partition ``log`` (type ``data``, subtype ``littlefs``, offset
+ *    ``0x620000``, size ``0x9E0000``, to the end of the 16 MB flash) at ``/flog/log`` while the card is
+ *    ``absent`` or ``error``; with the card ``ok`` it logs only to the card (card first). ``seq`` never
+ *    goes back within a boot when the active store changes. No ``log`` partition (an old table) gives
+ *    the state ``none`` and one log line, never a reboot. The partition is formatted only when its
+ *    mount fails, once; a second failure gives ``error`` and a retry every 5 min; a write error never
+ *    formats. Flash I/O never takes the display lock. ``/api/state`` reports ``device.flog``
+ *    ``{state: none|error|idle|ok, total_kb, free_kb}`` (``idle``: the partition is mounted and the
+ *    card is the active store).
  * @endverbatim
  *
  * One record per line, in the shape of calictl's `CALICTL_BLE_TRACE` (`calictl/trace.py`: `ev`,
@@ -54,10 +72,12 @@
  *   also feeds a 1004 frame to the unit clock first, so that record is stamped by it),
  *   cali_sdlog_tick() and cali_sdlog_json(). It stamps each record and hands it to the put
  *   function (the platform's bounded queue); a full queue drops the record and counts it. Nothing
- *   is queued while the card is not `ok` (no card means no log, not a growing drop count).
+ *   is queued while neither the card is `ok` nor the flash log (R_FW_FLASH_LOG) is the active store
+ *   (no store means no log, not a growing drop count).
  * - The SD task calls cali_sdlog_open(), cali_sdlog_write(), cali_sdlog_sync(),
  *   cali_sdlog_delete_oldest(), cali_sdlog_close() (plain stdio and dirent: ESP FATFS on the card,
- *   a temp dir on the host) and cali_sdlog_card() (`device.sd`).
+ *   a temp dir on the host), cali_sdlog_card() (`device.sd`) and cali_sdlog_flash() (`device.flog`).
+ *   It opens one store at a time: the card's `/sdcard/log`, or the flash log's `/flog/log`.
  *
  * Shared fields are `__atomic` (two cores). C99, no malloc, no ESP-IDF headers. Proven by
  * `tests/firmware/test_sdlog.py` (`test/sdlog_cli.c`) against a temp directory.
@@ -98,6 +118,13 @@ enum cali_sd_state_e {
     CALI_SD_ABSENT,   /**< No card. */
     CALI_SD_ERROR,    /**< A card that does not mount or fails. */
     CALI_SD_OK        /**< A mounted card. */
+};
+/** @brief The flash log states (R_FW_FLASH_LOG); the values of `device.flog.state`. */
+enum {
+    CALI_FLOG_NONE,    /**< No `log` partition (an old partition table). */
+    CALI_FLOG_ERROR,   /**< The partition does not mount, also after one format. */
+    CALI_FLOG_IDLE,    /**< Mounted; the card is the active store. */
+    CALI_FLOG_OK       /**< Mounted and the active store (no usable card). */
 };
 
 /** @brief One record on its way to the card. */
@@ -142,7 +169,7 @@ void cali_sdlog_tick(uint64_t now_ms);
  * @brief Queue a text record. Any task (this is cali_diag_sink).
  * It never blocks: a concurrent caller, a full queue or an overlong body is dropped and counted.
  * @param body The record fields as `"ev":"...",...` without the braces, under CALI_SDLOG_DATA_MAX bytes.
- * @return 0 queued, -1 not (also when there is no card).
+ * @return 0 queued, -1 not (also when there is no card and no flash log).
  */
 int cali_sdlog_text(const char *body);
 /**
@@ -154,6 +181,13 @@ int cali_sdlog_text(const char *body);
  * @param diag Not 0 to add last_seq (the diagnostics query).
  */
 void cali_sdlog_json(cali_json_t *j, int diag);
+/**
+ * @brief Write the `device.flog` object. It is a value: call cali_json_key() first.
+ * The object reads `{"state":"none"|"error"|"idle"|"ok","total_kb":int|null,"free_kb":int|null}`.
+ * The totals show only while the state is idle or ok.
+ * @param j The JSON writer.
+ */
+void cali_sdlog_flog_json(cali_json_t *j);
 
 /* ---- SD task ---- */
 
@@ -169,6 +203,8 @@ void cali_sdlog_json(cali_json_t *j, int diag);
 int cali_sdlog_format(char *buf, size_t cap, uint32_t seq, uint32_t boot, const cali_sdlog_rec_t *r);
 /**
  * @brief Open the log: create the directory if missing, recover seq and append to the newest segment.
+ * The seq never goes below the next seq of the store open before (the same boot): a store that
+ * starts empty, or behind, takes up the count, and an empty directory's segment is named for it.
  * @param dir The log directory.
  * @return 0 ok, -1 failed.
  */
@@ -194,6 +230,14 @@ uint32_t cali_sdlog_next_seq(void);
  * @param free_mb The free space in MB (ignored unless CALI_SD_OK).
  */
 void cali_sdlog_card(int state, uint32_t total_mb, uint32_t free_mb);
+/**
+ * @brief Report the flash log as the SD task sees it (`device.flog`). Records are queued while it is
+ * CALI_FLOG_OK, also without a card.
+ * @param state One of CALI_FLOG_*.
+ * @param total_kb The partition size in KB (ignored unless idle or ok).
+ * @param free_kb The free space in KB (ignored unless idle or ok).
+ */
+void cali_sdlog_flash(int state, uint32_t total_kb, uint32_t free_kb);
 
 /* ---- GET /api/log ---- */
 
@@ -237,7 +281,7 @@ void cali_sdlog_page_buffer(char *buf, size_t cap);
  * @brief Request a page. Owner task.
  * @param since The last seq the reader has.
  * @param max The most records.
- * @return 0 queued, -1 no card or no buffer, -2 busy (an earlier page is still being read).
+ * @return 0 queued, -1 no card and no flash log, or no buffer, -2 busy (an earlier page is still being read).
  */
 int cali_sdlog_page_request(uint32_t since, uint32_t max);
 /**
