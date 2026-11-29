@@ -2415,6 +2415,38 @@ The CoreS3 screen is dark when nobody uses it:
   `DISPLAY_DEADBAND_PCT`, `DISPLAY_PROX_NEAR/FAR`, `DISPLAY_MOTION_WAKE_MG/STILL_MG/REARM_MS`
   (the van check is in [Hardware notes](#hardware-notes)).
 
+`````{spec} Screen backlight states
+:id: S_FW_DISPLAY_STATES
+:links: R_FW_DISPLAY_WAKE
+
+```mermaid
+stateDiagram-v2
+  [*] --> ON : first call is a wake
+  ON --> DIM : 60 s without a wake event
+  DIM --> OFF : 300 s without a wake event
+  DIM --> ON : wake event
+  OFF --> ON : wake event
+  ON --> ON : wake event, the timer restarts
+```
+`````
+
+Source: `firmware/components/cali_core/display_model.c: wake_and_brightness()`: the state is
+computed every tick from the time since `last_wake_ms` (`DISPLAY_DIM_AFTER_MS` 60 s,
+`DISPLAY_OFF_AFTER_MS` 300 s, `csrc/net_consts.h`). A wake event is the first call, a touch, a hand
+near (the rising edge, when `prox_wake`), motion (the rising edge after two reads above 200 mg, when
+`motion_wake`, re-armed after 10 s still), the WiFi or camper row turning red or amber, a QR code that
+appears or changes, and every tick while the LoRa screen is open.
+
+| State | Event | Next state | Brightness |
+|---|---|---|---|
+| any | a wake event | `ON` | the on level (the lux curve plus offset, or `max_pct`; the fixed fallback while the sensor is absent or in error) |
+| `ON` | 60 s since the last wake | `DIM` | 30 % of the on level, at least 3 % |
+| `DIM` | 300 s since the last wake | `OFF` | 0 |
+| any, LoRa screen open | each tick | `ON` | 100 % |
+
+Invariants: ages, uptime, the footer (battery) and green or grey changes never wake the screen; a
+hand or a motion that stays never pins the screen on (edges only).
+
 ### Touch read diagnostics
 
 The failed reads are always `ESP_ERR_INVALID_RESPONSE` — the FT5x06 (I2C `0x38`) NACKing its own
@@ -2490,6 +2522,48 @@ The status screen has one hidden second screen, for the LoRa setup ([LoRaWAN tel
   code leaves the device; the side texts stay for the layout check. Fail closed: when the rectangle
   cannot be read or the mask writes nothing, no frame is sent
   (`LOG display: screenshot failed (lora screen)`). No log line carries any part of the text.
+
+`````{spec} LoRa screen states
+:id: S_FW_LORA_SCREEN_STATES
+:links: R_FW_LORA_SCREEN, R_FW_REMOTE_HUB
+
+```mermaid
+stateDiagram-v2
+  state "CLOSED (0)" as CLOSED
+  state "APP_QR (4)" as APP_QR
+  state "HUB_QR (3)" as HUB_QR
+  state "LORA (1)" as LORA
+  state "SETUP_QR (2)" as SETUP_QR
+  [*] --> CLOSED
+  CLOSED --> APP_QR : 3 s press, a hub config
+  CLOSED --> LORA : 3 s press, no hub config, LoRa available
+  APP_QR --> HUB_QR : 3 s press
+  HUB_QR --> LORA : 3 s press, LoRa available
+  HUB_QR --> HUB_QR : 3 s press, no LoRa
+  LORA --> SETUP_QR : 3 s press, TTN keys known, new transfer key
+  LORA --> LORA : 3 s press, no TTN keys
+  SETUP_QR --> SETUP_QR : 3 s press
+  APP_QR --> CLOSED : tap, short press, 120 s, or the hub config gone
+  HUB_QR --> CLOSED : tap, short press, 120 s, or the hub config gone
+  LORA --> CLOSED : tap, short press, 120 s, or LoRa gone
+  SETUP_QR --> CLOSED : tap, short press, 120 s, or LoRa gone
+```
+`````
+
+Source: `firmware/components/cali_core/display_model.c: lora_screen()`, `lora_next()`, `lora_go()`;
+the state is `show_lora`. A press that starts on a dim or dark screen is spent (it only wakes); an
+unspent press fires once at 3 s (`DISPLAY_LORA_PRESS_MS`); an unspent press that ends sooner, or a tap
+between two ticks, closes the screen; a press held across a close never reopens it.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `CLOSED` | 3 s press on a lit screen | `APP_QR` with a hub config, else `LORA` with LoRa available, else `CLOSED` | entering `LORA` without TTN keys asks for a new transfer key (`lora_request`) |
+| `APP_QR` | 3 s press | `HUB_QR` | none (no gesture makes a data key) |
+| `HUB_QR` | 3 s press | `LORA` with LoRa available, else stays | as above |
+| `LORA` | 3 s press | `SETUP_QR` with TTN keys, else stays | entering `SETUP_QR` asks for a new transfer key |
+| an open screen | a short press, a tap, 120 s since it opened or rotated, or its condition gone | `CLOSED` | the press is spent |
+
+Invariants: an open screen is lit at 100 %; the QR text never goes to a log line.
 
 ## Remote hub (`cali_hub`)
 
