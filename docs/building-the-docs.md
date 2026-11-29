@@ -59,6 +59,36 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   `phone-setup/`, the ESP display frames — live in `main`). The coverage badge JSON lives on the
   `badges` branch the same way.
 
+`````{spec} The docs build and its deploy
+:id: S_DOCS_BUILD_SEQ
+:links: R_DIAGRAMS_LINKED, R_DOCS_STYLE
+
+```mermaid
+sequenceDiagram
+participant GH as GitHub
+participant J as docs job (PR) or docs.yml build (main)
+participant S as docs/build_site.sh
+participant P as GitHub Pages
+GH->>J: pull_request, or a push to main on the docs and code paths
+J->>J: pip install -r docs/requirements.txt, apt install doxygen
+J->>J: PR only: tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+J->>S: sh docs/build_site.sh docs/_build/html
+S->>S: doxygen firmware/Doxyfile (the C API XML for Breathe)
+S->>S: python -m tools.swift_needs (ios-needs.json)
+S->>S: sphinx -b html -W docs (the product docs)
+S->>S: sphinx -b html -W -t evidence docs (the lab notes)
+S->>S: copy the evidence build into business-logic/
+alt main
+  J->>P: upload-pages-artifact, then the deploy job: deploy-pages
+else pull request
+  J-->>GH: pass or fail only, nothing is published
+end
+```
+`````
+
+Source: `docs/build_site.sh`, `.github/workflows/ci.yml` job `docs`, `.github/workflows/docs.yml`
+jobs `build` and `deploy`.
+
 ## Glossary
 
 `docs/glossary.md` is the only glossary: a MyST ```` ```{glossary} ```` fence with `:sorted:`.

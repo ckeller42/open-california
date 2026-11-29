@@ -928,7 +928,6 @@ Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelea
 
 Invariants: STOP never waits in the command queue; the screen is not rebuilt while a move is held.
 
-
 **Evidence.** The frame model comes from the app's roof code and matches captures of the real
 app opening and closing the real roof ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). {term}`Control char <GATT characteristic>` `1401` is ATT handle `0x0037`;
 state `1402` is handle `0x0033`. The frame is 5 bytes, and the direction bytes match

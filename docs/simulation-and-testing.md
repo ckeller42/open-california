@@ -425,3 +425,59 @@ Limits:
 | `docs-touched.yml` | every PR (also when its description is edited) | a PR that changes `calictl/`, `firmware/components/` or `csrc/` also changes the docs, or says why not (`tools/docs_touched.py`) |
 | `esp-stable.yml` | manual (`tools/esplab/promote_stable.sh`) | republishes a soaked `esp-latest` build as the `esp-stable` release |
 | `screenshots.yml` | push to `main` (web UI / mock paths) only | re-render the web-UI shots over the mock and commit them to the `screenshots` branch (docs + README link them from there) |
+
+### A pull request from commit to merge
+
+```{req} A pull request merges only through the ci-ok gate
+:id: R_CI_GATE
+:status: draft
+:tags: ci
+
+The fast git hooks run on every commit, the slow ones (`pytest`, the full gitleaks scan,
+`audit-signals`) on every push. On a pull request, `ci.yml` runs its jobs, the heavy ones only when
+`tools/ci_changes.py` says their area changed, and the job `ci-ok` fails when a job it needs failed
+or was cancelled; a job its filter skipped counts as passed, and `pairing-real-stack` and `ios` are
+not needed. `docs-touched.yml` checks that a runtime change ships with docs. A merge to `main` runs
+every job, and only there `firmware-release`, `coverage-badge` and the docs deploy.
+```
+
+`````{spec} A pull request from commit to merge
+:id: S_DEV_PR_SEQ
+:links: R_CI_GATE, R_DOCS_TOUCHED, R_DIAGRAMS_LINKED
+
+```mermaid
+sequenceDiagram
+actor D as Developer
+participant H as git hooks (pre-commit)
+participant GH as GitHub
+participant CI as ci.yml
+participant DT as docs-touched.yml
+participant R as Review bots
+D->>H: git commit
+H->>H: commit stage: whitespace, gitleaks (staged), ruff, markdownlint, needs-trace, web-fresh, codec-fresh, mypy ...
+D->>H: git push
+H->>H: pre-push stage: gitleaks (all), pytest, audit-signals
+H->>GH: push the branch, open the PR
+GH->>CI: pull_request
+CI->>CI: changes: tools/ci_changes.py, one output per area
+par always
+  CI->>CI: test, pre-commit, no-vendor-material, install-script, docs, codec-parity
+and when the area changed
+  CI->>CI: gui-e2e, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim, ios
+and not required
+  CI->>CI: pairing-real-stack (continue-on-error)
+end
+CI->>CI: ci-ok: fails on a needed job failed or cancelled, skipped counts as passed
+GH->>DT: pull_request (also on an edited description)
+DT->>DT: tools/docs_touched.py: runtime change without docs and without "Docs: n/a"
+GH->>R: Claude review (claude-code-review.yml), CodeRabbit (.coderabbit.yaml)
+R-->>GH: review comments
+Note over GH: which checks the merge requires is branch protection, not in the repository (inferred: ci-ok and docs-touched)
+D->>GH: merge
+GH->>CI: push to main: every job, plus firmware-release and coverage-badge
+```
+`````
+
+Source: `.pre-commit-config.yaml` (`default_stages: [pre-commit]`, the `pre-push` hooks),
+`.github/workflows/ci.yml` (`changes`, each job's `if:`, `ci-ok`'s `needs` and its `case`),
+`.github/workflows/docs-touched.yml`, `.github/workflows/claude-code-review.yml`, `.coderabbit.yaml`.

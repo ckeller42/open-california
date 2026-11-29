@@ -378,14 +378,14 @@ participant DB as InfluxDB
 T->>I: start
 I->>C: load seq and the replay state
 loop until more is false
-  I->>E: GET /api/log?since=<seq>&max=500
+  I->>E: GET /api/log?since=‹seq›&max=500
   E->>SD: page request
-  SD-->>E: records with seq > since, oldest first
+  SD-->>E: records with seq above since, oldest first
   E-->>I: NDJSON lines, trailer next, more, boot, lost
   alt the page fails
     I->>E: the same page again, 2 s then 4 s apart, 3 tries in all
   end
-  Note over I: lost > 0: records deleted at 90 % full, counted
+  Note over I: lost above 0 means records deleted at 90 % full, counted
   I->>I: stamp (ts, or back-stamped in the same boot), hold the current boot's unstamped tail
   I->>I: replay frames through serve's decode and water guard
   I->>DB: Flux: buspi's own points around the batch

@@ -86,6 +86,39 @@ are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 | **Board** (bench, not CI) | The real CoreS3 on a Linux bench against the mock camper unit (`tools/applab/fake_unit_ble.py` on a USB BLE dongle) and a second WiFi stick: flashing from `flasher_args.json`, the USB-Serial/JTAG console, esp-nimble passkey pairing + reconnect by bond, the setup hotspot -> `POST /api/wifi` -> station join, and the spec's seven status-display states (setup, joining, online, pairing, connected, stale, link lost) + dimming by remote `screenshot` (`tools/esplab_display_walk.sh`). **The control path:** `tools/esplab_control_walk.py --url http://calictl-esp.local --fifo … --record …` against the mock unit — every app-recorded action byte-exact at the mock, the app's wake-up edits and a wake-up card edit from Chromium included; the roof refused with no `1401`; console `set`; `403 setup_mode` over the real setup hotspot; the heartbeat through commands; the 30 s water re-read; a fridge toggle from the UI in Chromium. **The pairing wizard:** unpair/reset, pair in station mode and over the setup hotspot's `/app`, a wrong passcode retried, `403` for a control write over the hotspot. **Probe before replace:** *Connect now* with the unit's pairing screen closed keeps the working bond (no passkey, `SNAP` flows); after the unit forgot its bonds a passkey re-pair bonds afresh; with the unit gone the bond is kept and the satellite reconnects on its own once it is back. BOARD rows in the [evidence ledger](business-logic/evidence-ledger.md). | The real camper unit (the bench has only the mock; the van's DEVICE rows cover the real unit), a phone's captive portal, the van's radio environment, the water *stale push then correct read* ordering (not stageable with the mock's console; session-fake tier only). | `tools/esplab_display_walk.sh` on the bench (header lists its env); `firmware/README.md` "Status display" |
 | **Pure-C unit tests** (in the normal `test`/`pytest` job, no BLE) | The pairing state machine (`pairing_sm.c`) replays the same golden vectors as `calictl.pairing`; the runner and the session+console compile and run against scripted fake transports on any host with a C compiler (macOS included). The network pieces too: the WiFi SM replays `tests/vectors/wifi_sm.json` from its Python twin (`tools/wifi_sm_ref.py`), the HTTP core (`http_core.c`), captive DNS (`captive_dns.c`), web handlers (`web.c`, incl. `POST /api/command` against a fake sequencer), JSON writer and the host `cali_net` (`net_host.c`) each run under a small C driver, and the WiFi runner runs next to the BLE session in `test_session_fake.py`. The control twin (`control.c`) replays every vector of `tests/vectors/control.json` byte for byte and its allow-list is scanned exhaustively (`test_control_parity.py`; the Linux host tier repeats both with an i686 `-m32` build, the ESP32-S3's 32-bit `long`); the sequencer (`control_run.c`) runs against the scripted transport in `test_session_fake.py` (arming, one at a time, ATT error, link drop, late ACK, interleaved heartbeat/notify, the follow delay). | Real NimBLE call sequencing (that's the host tier's job); real sockets under load; any radio. | `python -m pytest tests/firmware/test_pairing_sm_parity.py tests/firmware/test_runner_fake.py tests/firmware/test_session_fake.py tests/firmware/test_wifi_sm_parity.py tests/firmware/test_http_core.py tests/firmware/test_captive_dns.py tests/firmware/test_web_handlers.py tests/firmware/test_json.py tests/firmware/test_net_host.py tests/firmware/test_control_parity.py -v` |
 
+`````{spec} A firmware change on its way to a device
+:id: S_DEV_FW_RELEASE_SEQ
+:links: R_FW_OTA, R_FW_FIRST_FLASH, R_SOAK_REPORT
+
+```mermaid
+sequenceDiagram
+participant M as main (merge)
+participant CI as ci.yml
+participant L as release esp-latest
+participant ST as release esp-stable
+actor O as Owner
+participant E as Satellite
+M->>CI: push to main
+CI->>CI: firmware-build (artifact firmware-esp32s3) and firmware-qemu
+CI->>L: firmware-release: cali_fw.bin, then manifest.json, cali_fw_full.bin
+O->>O: soak on the bench, tools/esplab/soak_report.py
+O->>ST: tools/esplab/promote_stable.sh ‹sha›: move the tag, run esp-stable.yml
+ST->>ST: the main run's artifact into esp-stable (bin before manifest)
+alt over the air
+  E->>L: channel latest: GET manifest.json
+  E->>ST: channel stable: GET manifest.json
+  Note over E: then the OTA sequence above
+else over USB, a board that works
+  O->>E: tools/esplab/flash_ci.sh ‹run-id›: bootloader, partition table, otadata, app, never NVS
+else a new board
+  O->>E: cali_fw_full.bin at 0x0 (esptool-js or esptool)
+end
+```
+`````
+
+Source: `.github/workflows/ci.yml` jobs `firmware-build`, `firmware-qemu`, `firmware-release`;
+`.github/workflows/esp-stable.yml`; `tools/esplab/promote_stable.sh`, `tools/esplab/flash_ci.sh`.
+
 ### CI jobs (`.github/workflows/ci.yml`)
 
 | Job | Runs |
@@ -659,7 +692,6 @@ Invariants:
 - `SETUP_AP_RETRYING` takes new credentials as a setup-flow join (`CREDS_SET`), not as a replacement.
 
 Rules the diagram compresses:
-
 
 - **Retry.** In `RETRYING`/`SETUP_AP_RETRYING` the station re-joins on a backoff that starts at
   1000 ms and doubles to a 60000 ms cap; saved credentials are **never** wiped by a failure there.
@@ -1332,13 +1364,13 @@ O->>UI: Install
 UI->>W: POST /api/ota {"action":"install"}
 W->>T: cali_ota_request(1), state checking
 W-->>UI: 200 {"ok":true}
-T->>G: GET <channel>/manifest.json?t=<uptime ms>
+T->>G: GET ‹channel›/manifest.json?t=‹uptime ms›
 G-->>T: sha, sha256, size
 alt sha is the running build
   T->>T: state up_to_date
 else another build
   T->>T: state downloading
-  T->>G: GET <channel>/cali_fw.bin
+  T->>G: GET ‹channel›/cali_fw.bin
   G-->>T: image into the inactive slot
   T->>T: state verifying, SHA-256 of the slot
   alt SHA-256 differs or the download failed
@@ -3099,13 +3131,13 @@ alt accept within 30 s
 else no accept
   L->>L: note join failed, wait 60 s doubling to 3600 s, join again
 end
-L->>M: AT+SEND=2:<energy and water frames>
+L->>M: AT+SEND=2:‹energy and water frames›
 M->>N: uplink, FPort 2
 M-->>L: +EVT:TX_DONE
 L->>L: airtime charged, uplinks counted
 N->>BR: webhook POST /ttn, X-OC-Secret
 BR->>BR: only the van's device, FPort 2, 3 or 4, seal as dir 3
-BR->>H: retained oc/<van>/lora/2
+BR->>H: retained oc/‹van›/lora/2
 BR-->>N: 204
 ```
 `````
@@ -3466,7 +3498,6 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    firmware (and the test setup) would actually catch this class of regression, not just assert
    it away. Never compiled into a device build (``#error`` if ``ESP_PLATFORM`` is also defined).
 
-
 .. req:: A failed touch-controller read never aborts the firmware
    :id: R_FW_TOUCH_NO_ABORT
    :status: implemented
@@ -3477,7 +3508,6 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    error's name shall be logged as an ``evt`` ``touch`` record at most once a minute.
    The record shall carry the last failure's context (CPU MHz, USB/charging, screen state, the
    owner task's last I2C device and ms since, the controller's power mode), each ``null`` when unknown.
-
 
 .. req:: The shared web UI opens instantly and offline on a secure origin, and is installable
    :id: R_UI_PWA_OFFLINE
