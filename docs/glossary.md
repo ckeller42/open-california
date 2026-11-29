@@ -342,6 +342,17 @@ time-sync.target
   `systemd-time-wait-sync` makes it mean "the clock is synchronised", bounded to two minutes so a
   van without internet still starts them.
 
+Instant Readout
+  Victron's Bluetooth advert with live values (voltage, current, power). The values are encrypted
+  with AES-128 in CTR mode; the owner reads the 32-digit key in the VictronConnect app. The satellite
+  decodes it for the SmartSolar MPPT and the Battery Sense (`R_FW_SENSORS`). See {doc}`firmware`
+  ("External sensors").
+
+Sensor alias
+  The name the owner gives an external sensor (1 to 16 characters of a-z, 0-9, `-` and `_`). It is
+  the key of the sensor in `/api/state` `ext` and the `dev` of its log record. The default is the
+  sensor type's id, for the first sensor of a type only.
+
 Reference thermometer
   The Govee thermometer the cabin thermostat regulates on, chosen on the thermostat card. A backup
   thermometer takes over when it is lost.
