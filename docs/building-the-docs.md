@@ -109,7 +109,7 @@ and name the requirement ids at the step or transition they cover:
 
 ```mermaid
 stateDiagram-v2
-    idle --> checking: poll (R_FW_OTA)
+    IDLE --> CHECKING: check or install (R_FW_OTA)
 ```
 ````
 `````

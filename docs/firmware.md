@@ -1080,6 +1080,64 @@ available. `tools/esplab/ota_deploy.sh [stable|main|sha] [esp-url]` sets the cha
 the tag's build, `latest` for `main` or a sha) and runs check → install → verdict from a shell
 (USB recovery: `flash_ci.sh`, below).
 
+`````{spec} OTA update states
+:id: S_FW_OTA_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> CHECKING : check or install (R_FW_OTA)
+  UP_TO_DATE --> CHECKING : check or install
+  AVAILABLE --> CHECKING : check or install
+  ERROR --> CHECKING : check or install
+  CHECKING --> ERROR : manifest not read or not parsed
+  CHECKING --> UP_TO_DATE : manifest sha is the running build
+  CHECKING --> AVAILABLE : another build, check
+  CHECKING --> DOWNLOADING : another build, install
+  DOWNLOADING --> ERROR : download failed, slot dropped
+  DOWNLOADING --> VERIFYING : image in the inactive slot
+  VERIFYING --> ERROR : SHA-256 differs, slot dropped
+  VERIFYING --> ERROR : boot partition not switched
+  VERIFYING --> REBOOTING : boot partition switched, restart
+  UP_TO_DATE --> IDLE : channel changed
+  AVAILABLE --> IDLE : channel changed
+  IDLE --> REBOOTING : rollback (image not confirmed)
+  UP_TO_DATE --> REBOOTING : rollback
+  AVAILABLE --> REBOOTING : rollback
+  ERROR --> REBOOTING : rollback
+  REBOOTING --> ERROR : rollback did not restart
+  REBOOTING --> [*] : restart
+```
+`````
+
+Source: `firmware/components/cali_core/ota.c: cali_ota_request()`, `cali_ota_work()`,
+`cali_ota_set_channel()`, `cali_ota_rollback()`; every `set_state()` is an `ota` diagnostics event.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `IDLE`, `UP_TO_DATE`, `AVAILABLE`, `ERROR` | `cali_ota_request()` (check or install) | `CHECKING` | error, `available_sha` and progress cleared; the OTA task wakes |
+| `CHECKING`, `DOWNLOADING`, `VERIFYING`, `REBOOTING` | a request or a rollback | same | `409 busy` (-2) |
+| `CHECKING` | manifest `get` fails or does not parse | `ERROR` | error `manifest` |
+| `CHECKING` | the manifest sha starts with `device.fw` | `UP_TO_DATE` | none |
+| `CHECKING` | another sha, a check | `AVAILABLE` | `available_sha` set |
+| `CHECKING` | another sha, an install | `DOWNLOADING` | the image streams into the inactive slot |
+| `DOWNLOADING` | download fails | `ERROR` | slot aborted; error `download` |
+| `DOWNLOADING` | done | `VERIFYING` | the slot is read back |
+| `VERIFYING` | SHA-256 differs from the manifest | `ERROR` | slot aborted; error `checksum` |
+| `VERIFYING` | `commit` fails | `ERROR` | error `commit` |
+| `VERIFYING` | `commit` ok | `REBOOTING` | restart |
+| `UP_TO_DATE`, `AVAILABLE` | channel stored | `IDLE` | `available_sha` cleared |
+| a non-busy state | `cali_ota_rollback()` (verdict not a confirmed `valid`, a previous slot exists) | `REBOOTING` | the OTA task marks the image invalid and restarts |
+| `REBOOTING` (rollback) | `ops->rollback` returns | `ERROR` | error `rollback` |
+
+Invariants:
+
+- At most one request runs: the busy states refuse a second one, and an install never passes through a
+  non-busy state between `CHECKING` and `REBOOTING`.
+- Only `VERIFYING` with a matching SHA-256 switches the boot partition.
+- A confirmed image (`verify` `valid`, slot marked) never goes to `REBOOTING` through a rollback (`409 confirmed`).
+
 **Rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`): the new slot boots *pending verify*, and
 the app confirms itself only on a valid verdict (logged as `ota: image valid (<why>)` and an
 `ota_verify` diagnostics event). `device.ota.verify` reads `valid` only once the slot is marked valid
@@ -1092,6 +1150,41 @@ never while the web server is down:
 | valid (`no_unit`) | 15 min passed, the BLE host synced, and the unit is not advertising: the camper unit off or the van parked alone is no fault |
 | failed (`no_link`) | with a bond and the BLE mode not off, the unit kept advertising (`unit_adv_seen_ms_ago` a number, no gap of 5 min) and no link came up for 40 min |
 | failed (`ble_dead`) | the BLE host never synced with its controller by 15 min |
+
+`````{spec} OTA image verdict states
+:id: S_FW_OTA_VERIFY_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+  [*] --> VALID : boot of a confirmed or factory image
+  [*] --> PENDING : boot of a new image, pending verify
+  [*] --> FROZEN : running state not readable
+  state "PENDING (reported pending)" as FROZEN
+  PENDING --> VALID : link up once since boot (link)
+  PENDING --> FAILED : unit advertising 40 min, no link (no_link)
+  PENDING --> FAILED : BLE host not synced at 15 min (ble_dead)
+  PENDING --> VALID : 15 min, synced, unit not advertising (no_unit)
+  note right of PENDING
+    no verdict before 60 s or while the web server is down
+  end note
+```
+`````
+
+Source: `firmware/components/cali_core/ota.c: cali_ota_verify_begin()`, `cali_ota_verify_step()`. The
+checks run in this order on every owner tick; the first that holds decides:
+
+| Guard (in `PENDING`, 60 s passed, web server up) | Verdict |
+|---|---|
+| the link was up once since the begin | `VALID` (`link`) |
+| a bond, BLE mode not off, adverts without a 5 min gap for 40 min | `FAILED` (`no_link`) |
+| less than 15 min | stays `PENDING` |
+| the BLE host never synced | `FAILED` (`ble_dead`) |
+| no advert window open | `VALID` (`no_unit`) |
+| else (the unit advertises) | stays `PENDING`; the 40 min window decides |
+
+Invariants: `VALID` and `FAILED` are final for the boot. A frozen begin (`pending` < 0) never
+settles and never confirms the slot. `FAILED` never restarts the chip by itself.
 
 The 40 min outlast the power-save rest poll (30 min): with camping off the session leaves an
 advertising unit alone on purpose and connects only on that poll. The `ble_dead` leg exists because
