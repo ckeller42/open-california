@@ -2777,6 +2777,95 @@ within seconds; a downlink that switches camping mode on (and with it the router
 - **Not yet:** the PWA source switch and its LoRa badge, the pairing of the phone, the camping-mode command, and a van test of
   antenna and coverage.
 
+### LoRa module and setup states
+
+`````{spec} LoRa module task states
+:id: S_FW_LORA_STATES
+:links: R_FW_LORA, R_FW_EXPERIMENTAL
+
+```mermaid
+stateDiagram-v2
+  [*] --> OFF
+  OFF --> SETUP : exp_lora on
+  SETUP --> SILENT : no answer after RST and a bus power cycle
+  SILENT --> SETUP : 600 s later
+  SETUP --> NO_KEYS : module set up, no stored keys
+  NO_KEYS --> JOINING : keys stored (setup QR or lora keys)
+  SETUP --> JOINING : module set up, keys stored
+  JOINING --> JOINED : JOINED event within 30 s
+  JOINING --> BACKOFF : no accept, no airtime or no keys
+  BACKOFF --> JOINING : 60 s doubling to 3600 s
+  JOINED --> JOINING : NOT_JOINED answer to a send
+  JOINED --> SETUP : 3 AT commands unanswered (watchdog)
+  JOINING --> SETUP : 3 AT commands unanswered
+  JOINED --> SETUP : setup opened with a new AppKey, rejoin
+  JOINED --> OFF : exp_lora off or lora forget
+  JOINING --> OFF : exp_lora off
+  NO_KEYS --> OFF : exp_lora off
+  BACKOFF --> OFF : exp_lora off
+```
+`````
+
+Source: `firmware/components/cali_lora/lora_esp.c: lora_task()`, `join()`, `send()`,
+`setup_open()`, `cali_lora_join_backoff_s()` (`cali_core/lora.c`). The task keeps no state enum: the
+states above are `s_snap.enabled`, `ready`, `s_silent`, `s_have_keys` and `s_st.joined`, with
+`s_st.note` (`joining`, `join failed`, `join waits: airtime budget`, `module silent`) as their
+visible name.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| any | `exp_lora` off | `OFF` | no pin touched, nothing sent; a forget erases the keys |
+| `OFF` or a silent module | each pass | `SETUP` | RST, `module_setup()`; on a failure a 5 V bus power cycle and one more try |
+| `SETUP` | still no answer | `SILENT` | `note` `module silent`, the next try in 600 s |
+| `SETUP` | the module answers, no stored keys | `NO_KEYS` | waits for the setup QR or `lora keys` |
+| `JOINING` | `AT+JOIN` and `+EVT:JOINED` within 30 s | `JOINED` | the join accept counts as a downlink; the energy round goes at once |
+| `JOINING` | no accept, no room in the airtime budget, or no keys | `BACKOFF` | 60 s, doubling, 3600 s from the seventh attempt |
+| `JOINED` | a send answers `NOT_JOINED` | `JOINING` | |
+| `JOINED`, `JOINING` | 3 AT commands unanswered | `SETUP` | reset |
+| `JOINED` | the setup opened with a new AppKey | `SETUP` | reset, set up and join like the first use |
+
+Invariants: a join request is charged to the airtime budget like an uplink; nothing goes on air
+while `exp_lora` is off.
+
+`````{spec} LoRa setup states
+:id: S_FW_LORA_SETUP_STATES
+:links: R_FW_LORA_SETUP, R_FW_LORA_SCREEN
+
+```mermaid
+stateDiagram-v2
+  [*] --> none
+  none --> keys_made : setup QR opened, lora_dev made
+  keys_made --> joined : module joined (shown only)
+  joined --> keys_made : module not joined
+  keys_made --> ttn_keys : TTN keys arrive on FPort 12 and are stored
+  joined --> ttn_keys : TTN keys arrive on FPort 12 and are stored
+  keys_made --> none : lora forget
+  joined --> none : lora forget
+  ttn_keys --> none : lora forget
+  none --> error : a key record unreadable or of the wrong shape
+  keys_made --> error : a key record unreadable or of the wrong shape
+  ttn_keys --> error : a key record unreadable or of the wrong shape
+  error --> none : lora forget
+```
+`````
+
+Source: `firmware/components/cali_core/lora.c: cali_lora_setup_state()`, `kv_usable()`,
+`fill_setup()`, `cali_lora_setup_open()`, `cali_lora_erase_keys()`; the TTN keys are stored by
+`lora_esp.c: handle_event()` from the transfer. The state is not stored: it is read from the kv
+records `lora_ttn` and `lora_dev` every time (`device.lora.setup`).
+
+| `lora_ttn` | `lora_dev` | module joined | `setup` |
+|---|---|---|---|
+| unusable | any | any | `error` |
+| any | unusable | any | `error` |
+| usable | usable or missing | any | `ttn_keys` |
+| missing | usable | no | `keys_made` |
+| missing | usable | yes | `joined` |
+| missing | missing | any | `none` |
+
+Invariants: only a missing `lora_dev` is ever made again, an unusable one never; `error` leaves only
+through `lora forget` (or a key record that becomes readable); no key is ever reported.
+
 ## External sensors (`R_FW_SENSORS`)
 
 The requirement `R_FW_SENSORS` lives with the sensor API: see {doc}`firmware-api`.
