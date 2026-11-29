@@ -57,6 +57,7 @@ FIELD_LAYOUT = {
     "otadata": (0x10000, 0x2000),
     "ota_0": (0x20000, 0x300000),
     "ota_1": (0x320000, 0x300000),
+    "log": (0x620000, 0x9E0000),  # flash log (R_FW_FLASH_LOG): an OTA-only board lacks it
 }
 
 

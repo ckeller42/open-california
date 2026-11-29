@@ -3,3 +3,5 @@
 ## keep the two in step.
 dependencies:
   espressif/m5stack_core_s3: "==4.1.0"
+  # The flash log's LittleFS VFS (R_FW_FLASH_LOG); 1.23.3 needs IDF >=5.0.
+  joltwallet/littlefs: "==1.23.3"

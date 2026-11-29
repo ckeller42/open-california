@@ -932,6 +932,7 @@ fewer thermostat settings) starts with the default thermostat settings, target a
 | `otadata` | 0x10000 | 0x2000 |
 | `ota_0` | 0x20000 | 0x300000 |
 | `ota_1` | 0x320000 | 0x300000 |
+| `log` (flash log) | 0x620000 | 0x9e0000 |
 
 **The flow** (`cali_core/ota.c`, portable; `components/cali_ota`, ESP only): `POST /api/ota
 {"action":"check"}` (or the console `ota check`) has the OTA task — never the owner task, which keeps

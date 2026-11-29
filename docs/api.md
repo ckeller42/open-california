@@ -345,6 +345,7 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_ota_verify_e2e
 .. automodule:: tests.firmware.test_time
 .. automodule:: tests.firmware.test_sdlog
+.. automodule:: tests.firmware.test_partitions
 .. automodule:: tests.firmware.test_diag
 .. automodule:: tests.firmware.test_auto_camper_parity
 .. automodule:: tests.firmware.test_thermostat_parity
