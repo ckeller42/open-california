@@ -144,8 +144,10 @@ stateDiagram-v2
 ````
 `````
 
-Name the need `S_<AREA>_<THING>_SEQ`, `_STATES` or `_FLOW`. Never invent an `R_` id: a diagram
-that shows behaviour no requirement covers waits for its requirement. `sphinx -W` fails on a
+Name the need `S_<AREA>_<THING>_SEQ`, `_STATES` or `_FLOW`. Never invent an `R_` id silently: a diagram
+that shows behaviour no requirement covers waits for its requirement, or the author proposes a new
+id visibly (a sentence under it: "Proposed with the diagram work; needs owner review.") and lists it
+in the PR description for the owner. `sphinx -W` fails on a
 link to an unknown id. The lab notes in `docs/business-logic/` are out of scope: the evidence
 build has no requirements to link.
 

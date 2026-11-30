@@ -46,7 +46,6 @@ Useful flags: `--dry-run` (preview every step, do nothing), `--no-service` (skip
 
 ```{req} The Pi runs calictl as one systemd service, reachable only on the LAN and the tailnet
 :id: R_BUSPI_DEPLOY
-:status: draft
 :tags: deploy
 
 `install.sh` installs `calictl serve` from a virtualenv as the systemd service `calictl`, which starts
@@ -54,6 +53,8 @@ at boot. The bond lives in the pairing cache (`0600`), the sink credentials in
 `/etc/opencalifornia/calictl.env` (root, `0600`); neither is committed. Remote access goes through
 `tailscale serve` (tailnet only); `tailscale funnel` is never used, because the web UI has no login
 and can write to the unit.
+
+Proposed with the diagram work; needs owner review.
 ```
 
 > **`CALICTL_ADDR` is a manual override, not the normal config.** calictl resolves it *before*

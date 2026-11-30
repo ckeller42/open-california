@@ -127,6 +127,7 @@ stateDiagram-v2
     RESUME --> AUTO: heater heating, checks pass (AUTO_RESUMED)
     RESUME --> WAITING: heater heating, night, not continuous (AUTO_RESUMED)
     RESUME --> OFF: 10 min without inputs (resume dropped)
+    RESUME --> OFF: heater known and off, or an owner request (resume dropped)
     OFF --> AUTO: AUTO request, checks pass, no safety stop held (START, ADOPT_RUN, ADOPT_CONTINUOUS)
     OFF --> WAITING: AUTO request with night, heater not continuous, no safety stop held
     WAITING --> AUTO: continuous heating held night_confirm_ms (ADOPT_CONTINUOUS)
@@ -141,9 +142,13 @@ stateDiagram-v2
     STOPPING --> OFF: link and fresh heater (stop sent, STOP_DROPPED, RUN_ENDED)
     STOPPING --> STOPPING: AUTO request refused (AUTO_REFUSED_NO_LINK), owner OFF ignored
     %% BUG: a reboot in STOPPING boots to OFF with no stop: the heater runs on (th_auto is 0 in STOPPING)
-    %% BUG: an owner AUTO in STOPPING is refused and dropped, and the old OFF runs when the link returns
+    %% BUG: an owner AUTO in STOPPING is refused (nearly always) and dropped, and the old OFF runs when the link returns
 ```
 ````
+
+Known bug: a reboot in `STOPPING` loses the waiting stop, and the heater runs on ([open issue](https://github.com/ckeller42/open-california/issues/593)).
+
+Known bug: an owner AUTO in `STOPPING` is refused and dropped, and the old OFF runs when the link returns ([open issue](https://github.com/ckeller42/open-california/issues/596)).
 
 | Mode | Meaning |
 |---|---|

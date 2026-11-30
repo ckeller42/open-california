@@ -914,6 +914,10 @@ stateDiagram-v2
 ```
 `````
 
+Known bug: a STOP sent at once can overtake a queued press, and the roof then moves without a hold ([open issue](https://github.com/ckeller42/open-california/issues/592)).
+
+Known bug: a tab hidden during the hold keeps `roofHold`, and the page stays paused until the next release ([open issue](https://github.com/ckeller42/open-california/issues/605)).
+
 Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelease()`, `roofStop()`,
 `roofViewSync()`, `command()`, `processQueue()`. While `roofHold` is set, `command()` and
 `processQueue()` never call `render()`, so the held button is never rebuilt under the finger.

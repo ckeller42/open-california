@@ -110,7 +110,7 @@ It is local-only tooling — nothing from the APK or the emulator is committed.
 
 The firmware's Board tier runs a real M5Stack CoreS3 on a Linux bench against this fake peripheral
 on a BLE dongle (`tools/applab/fake_unit_ble.py`). Flashing, the console and the status-display walk
-are covered in {doc}`firmware` (the "Three test tiers" table) and `firmware/README.md`.
+are covered in {doc}`firmware` (the "Test tiers" table) and `firmware/README.md`.
 
 ## Usage recipes
 

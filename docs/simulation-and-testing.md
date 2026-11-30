@@ -419,7 +419,7 @@ Limits:
 | `ci.yml` `test` | every PR and push to `main` | full pytest suite on 3.11/3.12/3.13 (unit, mock, Bumble pairing link, vector freshness, and the C parity tests since `gcc` is present; `tests/e2e` skips without Playwright), signal audit, `screens.json` freshness, import-clean |
 | `ci.yml` `pre-commit` | every PR and push to `main` | `pre-commit run --all-files`: `ruff` + `ruff format`, markdownlint, gitleaks (plus a working-tree scan), whitespace/YAML checks, the vendor/MAC/VIN guard, import-clean, doc-offset, `screens.json` + codec freshness, web-UI `tsc --checkJs` + `node --check` (the calictl web UI and the ESP32 page script) |
 | `ci.yml` `docs` | every PR | the `sphinx -W` site build (both builds) that `docs.yml` deploys from `main` (see {doc}`building-the-docs`) |
-| `ci.yml` `changes` | every PR and push to `main` | `tools/ci_changes.py` over the PR's changed paths: one output per area (`firmware`, `host_e2e`, `gui`, `realstack`, `ios`). The jobs below marked *(filtered)* skip on a PR that touches none of their paths; a skipped required check counts as passed. A change to `ci.yml` or `tools/ci_changes.py` runs everything, a push to `main` runs every job but `ios`, and a failed `changes` job runs every filtered job |
+| `ci.yml` `changes` | every PR and push to `main` | `tools/ci_changes.py` over the PR's changed paths: one output per area (`firmware`, `host_e2e`, `gui`, `realstack`, `ios`). The jobs below marked *(filtered)* skip on a PR that touches none of their paths; a skipped required check counts as passed. A change to `ci.yml` or `tools/ci_changes.py` runs everything, a push to `main` runs every job but `docs`, `ios` only when its paths changed, and a failed `changes` job runs every filtered job |
 | `ci.yml` `gui-e2e` *(filtered: `gui`)* | a PR that changes `calictl/`, `tools/`, `ui/`, `protocol/`, `firmware/web/`, `tests/e2e/`, `tests/conftest.py`, the requirements or `pyproject.toml`; every push to `main` | `tests/e2e` in Chromium over the mock daemon (4 xdist workers, each test file whole on one worker: `test_gui.py` shares one daemon) |
 | `ci.yml` `codec-parity` | every PR and push to `main` | C header and vector `--check` (codec, control twin), the codec/ports parity test modules and `tests/firmware/test_control_parity.py` with `gcc` |
 | `ci.yml` `firmware-host-e2e` *(filtered: `host_e2e`)* | a PR that changes `firmware/`, `csrc/`, `protocol/`, `calictl/`, `tools/`, `tests/firmware/`, `tests/vectors/`, the requirements or `pyproject.toml`; every push to `main` | `tests/firmware` in 3 groups of about equal run time (`firmware-host-e2e-split`, pytest-split over the committed `tests/firmware/.test_durations`; a test missing from it counts with the average time, so refresh it with `--store-durations` after big changes), each on its own runner with 4 xdist workers, each test file of a group whole on one worker; `firmware-host-e2e` itself only collects the three results. `firmware/host/_deps` (NimBLE, Mbed TLS) comes from the Actions cache. Locally `tools/ci.sh firmware` runs it in one go: the NimBLE-Linux host build against the Bumble fake unit — pairing, session, WiFi/web, the control path (`test_control_e2e.py`) and the live UI in Chromium (`test_web_e2e.py`) |
@@ -440,15 +440,17 @@ Limits:
 
 ```{req} A pull request merges only through the ci-ok gate
 :id: R_CI_GATE
-:status: draft
 :tags: ci
 
 The fast git hooks run on every commit, the slow ones (`pytest`, the full gitleaks scan,
 `audit-signals`) on every push. On a pull request, `ci.yml` runs its jobs, the heavy ones only when
 `tools/ci_changes.py` says their area changed, and the job `ci-ok` fails when a job it needs failed
 or was cancelled; a job its filter skipped counts as passed, and `pairing-real-stack` and `ios` are
-not needed. `docs-touched.yml` checks that a runtime change ships with docs. A merge to `main` runs
-every job but `ios`, and only there `firmware-release`, `coverage-badge` and the docs deploy.
+not needed. `docs-touched.yml` checks that a runtime change ships with docs. A push to `main` runs every
+job but `docs` (a pull-request job; `docs.yml` builds and deploys the site on a push that changes docs paths), and `ios` only when `ios/`
+or another of its paths changed; only there run `firmware-release` and `coverage-badge`.
+
+Proposed with the diagram work; needs owner review.
 ```
 
 `````{spec} A pull request from commit to merge
@@ -471,9 +473,9 @@ H->>GH: push the branch, open the PR
 GH->>CI: pull_request
 CI->>CI: changes: tools/ci_changes.py, one output per area
 par always
-  CI->>CI: test, pre-commit, no-vendor-material, install-script, docs, codec-parity
+  CI->>CI: test, pre-commit, no-vendor-material, install-script, docs (pull requests only), codec-parity
 and when the area changed
-  CI->>CI: gui-e2e, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim
+  CI->>CI: gui-e2e, firmware-host-e2e-split, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim
 and not required by ci-ok
   CI->>CI: pairing-real-stack (continue-on-error), ios (when ios/ changed)
 end
@@ -484,7 +486,7 @@ GH->>R: Claude review (claude-code-review.yml), CodeRabbit (.coderabbit.yaml)
 R-->>GH: review comments
 Note over GH: which checks the merge requires is branch protection, not in the repository (inferred: ci-ok and docs-touched)
 D->>GH: merge
-GH->>CI: push to main: every job but ios, plus firmware-release and coverage-badge
+GH->>CI: push to main: every job but docs, ios only when ios/ changed, plus firmware-release and coverage-badge
 ```
 `````
 

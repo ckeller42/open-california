@@ -44,21 +44,22 @@ also host-tier tested (a NimBLE host build against a fake unit), boots in QEMU, 
 bench against the mock unit. The dated rows are in the
 [evidence ledger](business-logic/evidence-ledger.md).
 
-## Three test tiers
+## Test tiers
 
 ```{eval-rst}
 .. req:: The firmware is tested in tiers without the van
    :id: R_FW_TEST_TIERS
-   :status: draft
 
    The firmware's behaviour is tested in tiers that need no van: the host tier (the C code on the
    NimBLE Linux port against the Bumble fake unit, and the web endpoints over a scripted fake WiFi), the
    sim tier (the ESP-only drivers over a virtual clock and strict device fakes), the QEMU tier (the real
    esp32s3 image) and the board tier (a CoreS3 on the bench against the mock unit). Each tier lists what
    it proves and what it cannot prove. The van is the last step.
+
+   Proposed with the diagram work; needs owner review.
 ```
 
-````{spec} The three firmware test tiers
+````{spec} The firmware test tiers
 :id: S_FW_TEST_TIERS_FLOW
 :links: R_FW_TEST_TIERS, R_FAKE_UNIT_FIDELITY
 
@@ -71,7 +72,7 @@ flowchart LR
 ```
 ````
 
-The three tiers run without the van. The van itself (the real unit) is the last step; its results
+The tiers run without the van. The van itself (the real unit) is the last step; its results
 are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 
 | Tier | What it proves | What it cannot prove | Run locally |
@@ -214,7 +215,7 @@ stateDiagram-v2
   SCANNING --> ERROR : TIMEOUT 30 s
   CONNECTING --> ERROR : TIMEOUT 20 s
   PAIRING --> ERROR : TIMEOUT 15 s
-  %% BUG: a link drop while the passkey is typed has no event and waits out the 60 s, without a retry
+  %% BUG: the state machine ignores PAIR_FAIL in WAITING_PASSKEY, so a link drop while the passkey is typed waits out the 60 s, without a retry
   WAITING_PASSKEY --> ERROR : TIMEOUT 60 s
   VERIFYING --> ERROR : TIMEOUT 10 s
   RESETTING --> ERROR : TIMEOUT 10 s
@@ -228,6 +229,8 @@ stateDiagram-v2
   end note
 ```
 `````
+
+Known bug: the state machine ignores `PAIR_FAIL` in `WAITING_PASSKEY`, so a link drop while the code is read waits out the 60 s ([open issue](https://github.com/ckeller42/open-california/issues/597)).
 
 Source: `calictl/pairing.py: step()` and its line-for-line C twin
 `firmware/components/cali_core/pairing_sm.c: cali_pair_step()`; the timeouts are `TIMEOUT_S`
@@ -513,7 +516,7 @@ Source: `firmware/components/cali_core/session.c: cali_session_set_mode()`, `wak
 | `QUIET`, `OFF` | a command, Connect, an AUTO hold, a new bond | `HOLD` | out of rest, reconnect due after the cooldown |
 
 Invariants: only `HOLD` is ready for a control write (`cali_session_ready()`); `OFF` never
-reconnects and never schedules a reconnect.
+schedules a reconnect (an off probe can still connect once and drops its link).
 
 `````{spec} Power-save rest states
 :id: S_FW_BLE_REST_STATES
@@ -559,16 +562,19 @@ stateDiagram-v2
   DOWN --> CONNECTING : connect_bonded started
   DOWN --> DOWN : connect_bonded refused, reconnect on the backoff
   CONNECTING --> CONNECTED : CONNECTED
-  CONNECTING --> DOWN : CONNECT_FAIL or 20 s without a verdict
+  CONNECTING --> DOWN : CONNECT_FAIL, DISCONNECTED, ENC_FAIL, or 20 s without a verdict
+  CONNECTING --> DOWN : mode off, or cali_session_stop()
   CONNECTED --> UP : ENC_OK, heartbeat starts, discovery and read-all
   CONNECTED --> DOWN : ENC_FAIL, DISCONNECTED or 15 s without encryption
+  CONNECTED --> DOWN : mode off, or cali_session_stop()
+  UP --> DOWN : cali_session_stop()
   UP --> DOWN : DISCONNECTED, discovery or heartbeat write fails, mode off, a rest or off probe ends
 ```
 `````
 
 Source: `session.c: connect_now()`, `on_event()`, `cali_session_tick()` (the connect and encryption
 watchdogs), `link_up()`, `link_lost()`, `link_clear()`. Every way to `DOWN` runs `link_lost()` or
-`link_clear()`, which logs `link_down` with the reason, and then the rest rules above or the reconnect
+`link_clear()`; only a drop from `UP` logs `link_down` with the reason (`session.c:link_clear()`). Then the rest rules above or the reconnect
 backoff (1 s doubling to 60 s, never inside the 7 s cooldown) decide what comes next.
 
 | State | Event (guard) | Next state | Side effects |
@@ -576,10 +582,11 @@ backoff (1 s doubling to 60 s, never inside the 7 s cooldown) decide what comes 
 | `DOWN` | `connect_now()` (boot with a bond, the reconnect due, a command, a probe), `connect_bonded()` ok | `CONNECTING` | attempts + 1 |
 | `DOWN` | `connect_bonded()` refused | `DOWN` | a probe ends failed; rest again or the next reconnect on the backoff |
 | `CONNECTING` | `CONNECTED` | `CONNECTED` | the encryption watchdog starts |
-| `CONNECTING` | `CONNECT_FAIL`, or 20 s (`CALI_SESSION_CONNECT_TIMEOUT_MS`) | `DOWN` | `link_down` |
+| `CONNECTING` | `CONNECT_FAIL`, `DISCONNECTED`, `ENC_FAIL`, or 20 s (`CALI_SESSION_CONNECT_TIMEOUT_MS`) | `DOWN` | none: the link was never up, so no `link_down` event |
+| `CONNECTING`, `CONNECTED` | mode `off`, `cali_session_stop()` | `DOWN` | the link is dropped; no `link_down` event |
 | `CONNECTED` | `ENC_OK` | `UP` | `link_up` event, heartbeat on, discovery, then the read pass |
-| `CONNECTED` | `ENC_FAIL`, `DISCONNECTED`, or 15 s (`CALI_SESSION_ENC_TIMEOUT_MS`) | `DOWN` | `link_down` |
-| `UP` | `DISCONNECTED`, a failed discovery or heartbeat write, mode `off`, the end of a rest or off probe | `DOWN` | `link_down` with the reason; the rest rules decide |
+| `CONNECTED` | `ENC_FAIL`, `DISCONNECTED`, or 15 s (`CALI_SESSION_ENC_TIMEOUT_MS`) | `DOWN` | none: the link was never up, so no `link_down` event |
+| `UP` | `DISCONNECTED`, a failed discovery or heartbeat write, mode `off`, `cali_session_stop()`, the end of a rest or off probe | `DOWN` | `link_down` with the reason; the rest rules decide |
 
 Invariants: frames are stored and notifications handled only in `UP`; no reconnect comes sooner
 than 7 s after a lost link.
@@ -674,6 +681,8 @@ stateDiagram-v2
   end note
 ```
 ````
+
+Known bug: a typo in new credentials typed on the reopened hotspot deletes the network that worked ([open issue](https://github.com/ckeller42/open-california/issues/598)).
 
 Source: `firmware/components/cali_core/wifi_sm.c: cali_wifi_step()`, `tick_retrying()` (the twin of
 `tools/wifi_sm_ref.py`); the events come from `wifi_run.c: cali_wifi_run_set_creds()`.
@@ -794,7 +803,7 @@ stateDiagram-v2
   WATCHING --> NEXT_ADDRESS : station with an IP after it was away, wizard view
   WATCHING --> CONNECTED : station with an IP after it was away
   WATCHING --> REVERTED : station again, reverted true
-  WATCHING --> FAILED : setup mode after it left, or after 3 polls
+  WATCHING --> FAILED : setup mode after it left, or after more than 3 polls
   %% BUG: no overall timeout, a satellite that never answers at this origin keeps the poll running forever
   NEXT_ADDRESS --> [*]
   CONNECTED --> [*]
@@ -802,6 +811,8 @@ stateDiagram-v2
   FAILED --> FORM
 ```
 `````
+
+Known bug: the join poll never gives up when the satellite does not answer at this origin ([open issue](https://github.com/ckeller42/open-california/issues/600)).
 
 Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/api/wifi`
 `last_error` (`JOIN_FAILED`) and `reverted` (`R_FW_WIFI_ROLLBACK`). The poll runs every
@@ -815,7 +826,7 @@ Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/a
 | `WATCHING` | station, an IP, away once, the setup wizard | `NEXT_ADDRESS` | "Join ‹ssid› with this phone, then scan the new QR code…" and the station link |
 | `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as ‹ip›…" and `http://calictl-esp.local` |
 | `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (‹why›), back on ‹ssid›." |
-| `WATCHING` | setup mode after it left it, or after 3 polls | `FAILED` | not found, wrong password, or could not join |
+| `WATCHING` | setup mode after it left it, or after more than 3 polls | `FAILED` | not found, wrong password, or could not join |
 
 Invariants: one join per tap; the password field is cleared once the POST is accepted.
 
@@ -981,6 +992,8 @@ stateDiagram-v2
   DONE --> CLOSED : Close
 ```
 `````
+
+Known bug: "New code" can leave the card on Searching with no poll ([open issue](https://github.com/ckeller42/open-california/issues/595)).
 
 Source: `calictl/webui/app.js: openPairingWizard()`, `pairingCard()`, `pairingAction()`,
 `startPairingPoll()`, `stopPairingPoll()`, `pairingFetch()`. `STEP` is one of the server states
@@ -1386,7 +1399,7 @@ else another build
   T->>G: GET ‹channel›/cali_fw.bin
   G-->>T: image into the inactive slot
   T->>T: state verifying, SHA-256 of the slot
-  alt SHA-256 differs or the download failed
+  alt SHA-256 differs
     T->>T: slot aborted, state error
   else SHA-256 matches
     T->>T: boot partition switched, state rebooting
@@ -1512,13 +1525,14 @@ button). A **new** board gets `cali_fw_full.bin` (the merged image `firmware-bui
 ```{eval-rst}
 .. req:: A new board is flashed from the browser with one release file
    :id: R_FW_FIRST_FLASH
-   :status: draft
 
    Every ``esp-latest`` and ``esp-stable`` release carries ``cali_fw_full.bin``, the merged image
    (bootloader, partition table, otadata and app) that is written at ``0x0``. A new board gets it over
    USB from a Chromium browser with esptool-js, or with ``esptool write_flash 0x0``, with no toolchain.
    The image erases NVS, so it is only for a new or wiped board. After the reset the board boots
    without a saved WiFi and shows the setup hotspot QR (``R_FW_WIFI_PROVISION``).
+
+   Proposed with the diagram work; needs owner review.
 ```
 
 **Memory.** `sdkconfig.defaults` puts mbedTLS (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`, its 16 KB TLS
@@ -2039,7 +2053,7 @@ change made elsewhere never blocks the stop.
 
 `````{spec} Thermostat card in the web UI
 :id: S_UI_THERMO_CARD_STATES
-:links: R_FW_THERMOSTAT_API, R_THERMOSTAT_CONTROL
+:links: R_FW_THERMOSTAT_API
 
 ```mermaid
 stateDiagram-v2
@@ -2051,7 +2065,7 @@ stateDiagram-v2
   CONFIRM --> SWITCH_OFF : Cancel
   CONFIRM --> POSTING : OK, POST mode AUTO with confirm and rev
   SWITCH_ON --> POSTING : tap, POST mode OFF without rev
-  %% BUG: in STOPPING the firmware ignores mode OFF, and the card shows no answer to the tap
+  %% BUG: in STOPPING the firmware ignores mode OFF (the stop is already held), and the card shows no answer to the tap
   SWITCH_ON --> POSTING : minus or plus, POST target with rev
   SWITCH_OFF --> POSTING : minus or plus, POST target with rev
   POSTING --> SWITCH_OFF : answer or poll, mode OFF
@@ -2062,6 +2076,10 @@ stateDiagram-v2
   SWITCH_ON --> NO_CARD : a poll fails or answers 404
 ```
 `````
+
+Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran (no issue yet).
+
+Known bug: in `STOPPING` a tap on OFF changes nothing, because the stop is already held, and the card shows no answer ([open issue](https://github.com/ckeller42/open-california/issues/601)).
 
 Source: `calictl/webui/app.js: thermoLoad()`, `thermoPost()`, the AUTO switch and the stepper in the
 card builder, `thermoConfirmText()`. The POSTs run one after the other (`thermoChain`); `thermoBusy`
@@ -2832,7 +2850,6 @@ through it, so the app reaches the van from anywhere. Owner setup and operation:
 ```{eval-rst}
 .. req:: The satellite reaches the remote app through a sealed MQTT hub
    :id: R_FW_REMOTE_HUB
-   :status: draft
 
    With a hub config (KV ``hub_cfg``, ``POST /api/hub`` in station mode only) the satellite connects
    to the broker over ``wss://`` as the van login, publishes ``oc/<van>/online`` (last will ``0``) and
@@ -2844,9 +2861,10 @@ through it, so the app reaches the van from anywhere. Owner setup and operation:
    ``403 local_only``. **New data key** (``POST /api/hub_key``, station mode only) replaces the data
    key and resets ``lora_cmd_ctr``. Without a hub config nothing of this runs.
 
+   Proposed with the diagram work; needs owner review.
+
 .. req:: The bridge seals the van's LoRa uplinks for the hub
    :id: R_HUB_BRIDGE
-   :status: draft
 
    The bridge (``bridge/src/index.js``, a Cloudflare Worker) accepts only ``POST /ttn`` with the
    ``X-OC-Secret`` header equal to its ``WEBHOOK_SECRET``, and fails closed (500) when that secret, the
@@ -2855,15 +2873,18 @@ through it, so the app reaches the van from anywhere. Owner setup and operation:
    key as direction 3 and publishes it retained on ``oc/<van>/lora/<fport>``. It logs no payload and no
    secret.
 
+   Proposed with the diagram work; needs owner review.
+
 .. req:: The owner sets the hub services up with one login per role
    :id: R_HUB_INFRA
-   :status: draft
 
    The hub runs on services that the owner sets up (:doc:`howto-remote-hub`): a broker with three
    logins (``van``, ``app``, ``bridge``), each limited to the topics of ``oc/<van>/`` that it needs;
    the bridge with its secrets set through ``wrangler secret put``, never in a file; a TTN webhook to
    the bridge with the ``X-OC-Secret`` header; and the remote app on GitHub Pages, deployed only from
    a ``remote-v*`` tag through the ``remote-app`` environment.
+
+   Proposed with the diagram work; needs owner review.
 ```
 
 - **Client:** `cali_hub/hub_esp.c` (esp-mqtt over `wss://`, the CA bundle checks the broker; the same

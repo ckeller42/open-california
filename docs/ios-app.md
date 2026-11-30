@@ -380,6 +380,8 @@ stateDiagram-v2
 ```
 `````
 
+Known bug: Cancel in `searching` hides the result, but the scan runs on ([open issue](https://github.com/ckeller42/open-california/issues/604)).
+
 Source: `ios/App/Screens/PairingGuideView.swift: PairingGuide` (`bond()`, `search()`, `found()`,
 `picked()`, `link()`, `finished()`, `cancel()`, `forget()`) and the view's `search()`, `pick()`,
 `cancel()`. A `gen` counter drops the answer of a step that was left. Invariants: the app never picks
