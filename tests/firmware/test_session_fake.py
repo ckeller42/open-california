@@ -1781,6 +1781,36 @@ def test_wifi_failed_replacement_restores_the_previous_network(fake):
     assert not any(PSK in line or "wrong-psk" in line for line in out if line.startswith("LOG"))
 
 
+def test_wifi_typo_on_the_reopened_hotspot_keeps_the_saved_network(fake):
+    """#598: the saved network is gone for more than NET_SETUP_AFTER_MS (hotspot reopened,
+    SETUP_AP_RETRYING); credentials typed there are a replacement, not a setup-flow join: a wrong
+    password puts the saved network back (RAM and kv, ``wifi_ok`` "1") and never clears it.
+
+    .. test:: A typo on the reopened hotspot keeps the saved WiFi network
+       :id: T_FW_WIFI_REPLACE_SETUP_RETRY
+       :links: R_FW_WIFI_ROLLBACK
+    """
+    setup_after = CONSTS["NET_SETUP_AFTER_MS"]
+    script = ["kvset wifi_ssid minsel", "kvset wifi_psk " + PSK, "wifi_boot", "NET_GOT_IP 192.168.1.42"]
+    script += ["tick 100", "NET_LOST"]
+    for t in range(1000, setup_after + 61000, 1000):  # the router is gone: every retry fails
+        script += ["tick %d" % t, "NET_FAILED 1"]
+    script += [
+        "NET_AP_STARTED",
+        "> wifi set typo wrong-psk-99",
+        "NET_FAILED 2",
+        "kv wifi_ssid",
+        "kv wifi_psk",
+        "kv wifi_ok",
+        "reverted",
+    ]
+    out = run(fake, *script)
+    rest = after(out, "NET sta_start typo wrong-psk-99")
+    assert "LOG wifi: replacement failed, back to minsel" in rest
+    assert "LOG wifi: credentials cleared" not in out
+    assert rest[-4:] == ["KV wifi_ssid minsel", "KV wifi_psk " + PSK, "KV wifi_ok 1", "REVERTED 1"]
+
+
 def test_wifi_successful_replacement_drops_the_previous_network(fake):
     """G2: a replacement that joins keeps the new network (no revert); the old one is no longer a
     fallback — the next failed replacement goes back to the NEW one."""

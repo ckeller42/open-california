@@ -114,7 +114,8 @@ matches gives the state:
 
 ## Modes
 
-The session state has five modes. The mode is not stored: after a boot it is `OFF`.
+The session state has five modes. The mode is not stored: after a boot it is `OFF`, or `STOPPING`
+when a stop waited before the boot ([A stop that waits](#a-stop-that-waits)).
 
 ````{spec} Thermostat modes
 :id: S_FW_THERMOSTAT_STATES
@@ -174,6 +175,30 @@ owner's old stop goes out when the link returns. `RESUME` is not a mode of its o
 with the resume after a boot waiting (`thermostat_run.c`, at most 10 min). A reboot in `STOPPING`
 boots to `OFF` without the stop, because the mode is not stored and `th_auto` is 0 in `STOPPING`.
 The last two points are known bugs.
+
+### A stop that waits
+
+`STOPPING` is a stop that is owed. These rules keep it owed until it is sent, and let the owner's
+last request win:
+
+- **A reboot keeps the stop.** When `STOPPING` begins, the runner stores the snapshot and the
+  cause in kv `th_stop` (`thermostat_run.c:step`). It erases the record when no stop is owed any
+  more: the stop was sent and read back, the heater changed or stopped meanwhile, or an owner AUTO
+  replaced the owner's stop. After a boot with the record, the mode is `STOPPING` with that
+  snapshot and cause, also with the feature switch off, and no resume runs
+  (`thermostat_run.c:cali_thermo_run_init`). The step then does the same snapshot check as before
+  the boot. The runner writes the record only when `STOPPING` begins and erases it once.
+- **An owner AUTO waits for the link.** In `STOPPING` the link is down or the heater state is
+  stale, so the entry checks 2 and 3 would refuse every AUTO request. While the owner's own stop
+  (`USER_OFF`) waits, an AUTO request waits for a ready link and a fresh heater state as long as
+  that stop waits (`thermostat_run.c:cali_thermo_run_tick`). Then the step runs the entry checks.
+  When they pass, AUTO replaces the stop and takes the heater over. When one fails, the step gives
+  its `AUTO_REFUSED_*` reason, and the owner's stop is sent at the next step. A reboot drops an
+  AUTO request that waits, as from `OFF`; the stored stop then runs.
+- **An owner OFF confirms the stop.** An OFF request in `STOPPING` sends nothing new: the stop
+  already waits, and the step gives `STOPPING`. An OFF after an AUTO that waits ends that wait,
+  so the stop is sent when the link is back.
+- **A safety stop is never replaced.** An AUTO request gets `STOPPING` and does nothing, as above.
 
 ### Entry checks
 
@@ -529,7 +554,8 @@ one of these:
 - The heater does not heat: the resume ends. The satellite never starts the heater after a boot.
 
 After `CALI_THERMO_RESUME_WAIT_MS` (600000) the runner drops the resume, and AUTO stays off. An
-owner request or the feature switch off also ends the resume.
+owner request or the feature switch off also ends the resume. A stop stored in kv `th_stop`
+comes first: the boot starts in `STOPPING` and does not resume ([A stop that waits](#a-stop-that-waits)).
 
 ## Time to target
 

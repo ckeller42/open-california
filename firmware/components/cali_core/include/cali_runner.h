@@ -9,10 +9,9 @@
  * - PASSKEY_REQ gives EV_PASSKEY_REQUESTED, ENC_OK gives EV_PAIR_OK, ENC_FAIL gives EV_PAIR_FAIL.
  * - A READ of CODEC_CHAR_AUTH (1004) in verifying gives EV_VERIFY_OK (status 0) or EV_VERIFY_FAIL.
  * - DISCONNECTED gives EV_CONNECT_FAIL (connecting), EV_PAIR_FAIL (pairing: NimBLE refusing SMP
- *   itself emits no ENC_CHANGE, only a drop, or nothing, and then PAIR_TIMEOUT_S[pairing] ends it)
- *   or EV_VERIFY_FAIL (verifying).
- * - In waiting_passkey the SM has no EV_PAIR_FAIL transition (Python parity), so ENC_FAIL and
- *   DISCONNECTED there are consumed and the passkey timeout ends the flow.
+ *   itself emits no ENC_CHANGE, only a drop, or nothing, and then PAIR_TIMEOUT_S[pairing] ends it;
+ *   waiting_passkey: the link dropped while the user reads the code) or EV_VERIFY_FAIL (verifying).
+ * - In waiting_passkey, EV_PAIR_FAIL retries like in pairing (#597), not after the passkey timeout.
  *
  * ADV (a sensor window's advert) goes to cali_sensors_on_adv at the latest tick's now_ms; UNIT_ADV
  * (the bonded unit's own advert) goes to cali_runner_on_unit_adv, likewise. Every other event

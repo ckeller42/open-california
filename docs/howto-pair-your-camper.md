@@ -108,7 +108,13 @@ next:
 Each error step has a **Try again** button that restarts the flow from scanning, and (once a
 pairing exists to lose) an **Unpair…** button — the same action as **⋮ → Device status → Unpair…**, with the same
 confirm, *"Unpair the camper unit? Data stops until you pair again."* It clears calictl's half of
-a broken pairing and drops you back at the checklist to pair again.
+a broken pairing and drops you back at the checklist to pair again. **Unpair…** shows only while no
+flow runs (the idle, error and paired steps): the unit's pairing state machine ignores an unpair
+in the middle of a flow. While a flow runs, press **Cancel** first.
+
+While a flow runs, the wizard asks for its state every second. **New code** cancels the flow and
+starts a new one at once; an answer to a question asked before that is ignored, so the wizard always
+follows the new flow to its code step.
 
 ## After the unit's Bluetooth was reset
 

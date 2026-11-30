@@ -74,6 +74,8 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.test_web_serve.test_a_pushed_unit_frame_latches_the_lighting_config
 .. autofunction:: tests.test_web_serve.test_wakeup_edit_pulls_the_config_with_request_config_then_proceeds
 .. autofunction:: tests.test_web_serve.test_unpair_then_pair_another_unit_forgets_the_old_units_config
+.. autofunction:: tests.test_web_serve.test_unpair_takes_the_daemon_off_the_old_unit
+.. autofunction:: tests.test_web_serve.test_unpair_mid_flow_keeps_the_unit
 .. autofunction:: tests.test_web_serve.test_poll_door_contact_echo_keeps_the_active_profile
 .. autofunction:: tests.test_web_serve.test_confirm_waits_past_the_rising_zones_first_frame
 .. autofunction:: tests.e2e.test_gui.test_favourite_save_is_not_an_activation
@@ -186,6 +188,12 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.test_persistent_session
 .. automodule:: tests.test_roof
 .. automodule:: tests.test_history
+.. autofunction:: tests.e2e.test_gui.test_roof_press_released_while_queued_never_leaves
+.. autofunction:: tests.e2e.test_gui.test_roof_press_still_held_when_its_turn_comes_is_sent
+.. autofunction:: tests.e2e.test_gui.test_roof_hidden_tab_ends_the_hold
+.. autofunction:: tests.e2e.test_first_setup.test_new_code_keeps_polling_past_a_stale_poll
+.. autofunction:: tests.e2e.test_satellite.test_unpair_shows_only_while_no_flow_runs
+.. autofunction:: tests.e2e.test_thermostat_card.test_stopping_shows_the_held_stop_and_a_tap_asks_for_auto
 .. autofunction:: tests.e2e.test_gui.test_wakeup_light_time_and_switch_reach_the_unit
 .. autofunction:: tests.e2e.test_gui.test_door_contact_switch_round_trips
 .. autofunction:: tests.e2e.test_gui.test_front_door_lights_switch_follows_the_unit_screen
@@ -237,6 +245,7 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.test_device.test_actuate_roof_stops_at_limit_position
 .. autofunction:: tests.test_device.test_actuate_roof_release_interrupts_the_inter_frame_wait
 .. autofunction:: tests.test_web_serve.test_roof_press_arriving_after_its_own_release_never_moves
+.. autofunction:: tests.test_web_serve.test_roof_late_press_is_refused_also_when_its_release_ended_an_earlier_move
 .. autofunction:: tests.test_web_serve.test_roof_new_press_supersedes_a_pending_press
 .. autofunction:: tests.test_web_serve.test_roof_new_press_stops_a_running_move
 .. autofunction:: tests.test_web_serve.test_supervise_releases_session_when_ui_idle

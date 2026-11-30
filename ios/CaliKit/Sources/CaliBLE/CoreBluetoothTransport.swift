@@ -49,6 +49,7 @@ public final class CoreBluetoothTransport: NSObject, CamperTransport, @unchecked
     private var linkGen = 0
     /// State restoration handed over a connected peripheral; its bring-up waits for `poweredOn`.
     private var restoredConnected = false
+    private var scanSerial = 0
     private var candidates: (list: CandidateList, k: CheckedContinuation<[PairingCandidate], any Error>)?
     private var policy = PeerPolicy(saved: UserDefaults.standard.string(forKey: peripheralKey).flatMap(UUID.init(uuidString:)))
 
@@ -143,12 +144,15 @@ public final class CoreBluetoothTransport: NSObject, CamperTransport, @unchecked
                     return k.resume(throwing: PairingScanError.bluetooth(Self.availability(self.central.state)))
                 }
                 guard self.candidates == nil else { return k.resume(throwing: PairingScanError.busy) }
+                self.scanSerial += 1
+                let serial = self.scanSerial
                 self.candidates = (CandidateList(), k)
                 self.central.scanForPeripherals(withServices: [Self.generalService])
                 let ms = Int(window.components.seconds * 1000 + window.components.attoseconds / 1_000_000_000_000_000)
                 self.queue.asyncAfter(deadline: .now() + .milliseconds(ms)) {
+                    // A cancelled scan (and a newer one that replaced it) is not this timer's to end.
+                    guard serial == self.scanSerial, let c = self.candidates else { return }
                     self.central.stopScan()
-                    guard let c = self.candidates else { return }
                     self.candidates = nil
                     let found = c.list.sorted
                     if found.isEmpty { c.k.resume(throwing: PairingScanError.noUnitFound) } else { c.k.resume(returning: found) }
@@ -192,9 +196,14 @@ public final class CoreBluetoothTransport: NSObject, CamperTransport, @unchecked
         queue.async { self.startConnect() }
     }
 
-    /// Ends the link, or the connect in progress, and any pick.
+    /// Ends the link, or the connect in progress, and any pick or pairing scan.
     public func cancel() async {
         queue.async {
+            if let c = self.candidates {  // a running pairing scan ends now, not at its window's end
+                self.central.stopScan()
+                self.candidates = nil
+                c.k.resume(throwing: CancellationError())
+            }
             self.policy.cancelPick()
             self.stop()
         }
