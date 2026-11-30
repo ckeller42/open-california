@@ -519,13 +519,13 @@ def test_a_restored_stop_keeps_the_snapshot_check(cli, tmp_path):
 )
 def test_owner_auto_in_stopping_waits_for_the_link(cli, tmp_path, taps, mode, sent):
     """The owner taps OFF with the link down (STOPPING), then AUTO. The AUTO waits for the link as long as the
-        owner's stop waits (here 60 s, longer than CALI_THERMO_LINK_WAIT_MS) and then gets the entry checks: it
-        replaces the owner's stop, and its record: a reboot then resumes AUTO and sends no stop. An OFF after the AUTO
+    owner's stop waits (here 60 s, longer than CALI_THERMO_LINK_WAIT_MS) and then gets the entry checks: it
+    replaces the owner's stop, and its record: a reboot then resumes AUTO and sends no stop. An OFF after the AUTO
     ends that wait, and the held stop goes out; so does it after a refused AUTO.
 
-        .. test:: Thermostat runner: the owner's last request wins in STOPPING
-           :id: T_FW_THERMOSTAT_RUN_STOPPING_LAST_WINS
-           :links: R_FW_THERMOSTAT_RUN
+    .. test:: Thermostat runner: the owner's last request wins in STOPPING
+       :id: T_FW_THERMOSTAT_RUN_STOPPING_LAST_WINS
+       :links: R_FW_THERMOSTAT_RUN
     """
     script = [*STOPPING, "stop", "tick"]
     for i, tap in enumerate(taps):
