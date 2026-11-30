@@ -456,7 +456,7 @@ Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from 
   `wifi_ok` key counts as joined.
 - **Hotspot close.** Once `ONLINE`, a hotspot that is still up closes 30000 ms later (the phone that
   did the setup gets to see the "connected as" answer first).
-- **Replacing credentials** (`wifi set` or a `POST /api/wifi` while online/retrying/mid-join,
+- **Replacing credentials** (`wifi set` or a `POST /api/wifi` while online/retrying/mid-join, or on the reopened hotspot (`SETUP_AP_RETRYING`, a saved network that is still unreachable),
   `R_FW_WIFI_ROLLBACK`): when the current credentials have joined (`joined_once` 1) the runner keeps
   them **in RAM** as the fallback and feeds `WEV_CREDS_REPLACE` (`CONNECTING` with `joined_once` 2 =
   `WIFI_REPLACING`: station down, hotspot up, join the new ones). If that join fails (`not_found`,
@@ -466,7 +466,7 @@ Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from 
   `last_error` = the replacement's reason, until the next `POST /api/wifi`/`wifi set`/forget. A
   replacement that joins drops the fallback; so does any IP, a forget and a setup-flow credential
   set. With no joined network to fall back to (first setup, a setup-flow join in progress, over the
-  setup hotspot) it is a setup-flow join: a typo clears the new credentials and stays in setup.
+  plain `SETUP_AP` hotspot) it is a setup-flow join: a typo clears the new credentials and stays in setup.
   **RAM, not kv:** a reboot during the one replacement join (at most the 30 s timeout) boots the
   new, unjoined credentials as a setup-flow join, and a failure then clears them, so the old network
   is lost. This is accepted over keeping a second PSK copy in flash. The fallback's passphrase is
