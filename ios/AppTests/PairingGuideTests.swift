@@ -31,17 +31,26 @@ struct PairingGuideTests {
         #expect(g.step == .openPanel)
     }
 
-    /// Cancel on every waiting step, the search too, has the transport end its work (the scan would
-    /// otherwise run on and make a quick new search answer "busy"); an outcome has nothing to end.
+    /// Cancel during the search ends the scan at once, so a new search answers with the units, not
+    /// "busy" (a scan that ran on made it busy until its window ended). The fake holds the scan open
+    /// until the transport is cancelled, as the real one does since this fix.
     ///
     /// - Test: T_IOS_GUIDE_CANCEL_SCAN
     /// - Verifies: R_IOS_PAIRING
-    @Test func cancelEndsTheScanToo() {
+    @Test func cancelDuringSearchEndsTheScan() async throws {
+        let fake = FakeCamperTransport(frames: [:], candidates: Self.units)
+        let store = CamperStore(session: CamperSession(transport: fake, clock: ContinuousClock()))
+        await fake.holdScan(true)
         var g = PairingGuide()
         g.search()
-        #expect(g.step.isWaiting)
-        g.found(.success(Self.units))
-        #expect(!g.step.isWaiting)
+        let search = Task { await store.pairingCandidates() }
+        while !(await fake.scanning) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await store.pairingCandidates() == .failure(.busy))  // the scan is on
+        if g.cancel() { await store.cancelPairing() }  // the guide's Cancel
+        _ = await search.value
+        #expect(await !fake.scanning)
+        await fake.holdScan(false)
+        #expect(await store.pairingCandidates() == .success(Self.units))  // a new search is allowed
     }
 
     /// The guide runs in the order of R_IOS_PAIRING: (1) open "Gerät verbinden" on the camper panel,
