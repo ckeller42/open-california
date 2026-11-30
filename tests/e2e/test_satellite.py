@@ -272,6 +272,31 @@ def test_device_status_unpair_confirms_and_opens_the_wizard_at_the_top(stub, err
     assert stub.pairing_posts == [{"action": "reset", "confirm": True}], stub.pairing_posts
 
 
+def test_unpair_shows_only_while_no_flow_runs(stub, error_gated_page):
+    """#602: the pairing SM takes an unpair (reset) only in idle, error or bonded. A re-pair of a
+    bonded unit runs with the old address set: mid-flow, neither the wizard nor Device status offers
+    Unpair…, so it cannot be pressed for nothing. Once the flow ends, it is back.
+
+    .. test:: Unpair… shows only in the pairing states that take it (idle, error, bonded)
+       :id: T_UI_UNPAIR_ONLY_WHEN_IT_WORKS
+       :links: R_FW_PAIRING_WIZARD
+    """
+    _display_only(stub)
+    stub.fixtures["satellite"]["/api/pairing"].update(state="waiting_passkey")
+    with error_gated_page(stub.base + "/#pair", viewport=PHONE) as pg:
+        card = pg.locator("#pairing-card")
+        expect(card.get_by_role("button", name="New code")).to_be_visible()  # mid-flow: the code step
+        expect(card.get_by_role("button", name="Unpair…")).to_have_count(0)
+        pg.click("#menu")
+        pg.locator(".menupop").get_by_text("Device status").click()
+        unit = _ds_card(pg, "Camper unit")
+        expect(unit).to_contain_text("Paired")
+        expect(unit.get_by_role("button", name="Unpair…")).to_have_count(0)
+        stub.fixtures["satellite"]["/api/pairing"].update(state="error", error="timeout")
+        pg.go_back()
+        expect(pg.locator("#pairing-card").get_by_role("button", name="Unpair…")).to_be_visible(timeout=5000)
+
+
 def test_device_status_offers_pair_when_not_paired(stub, error_gated_page):
     """No bond: the Camper unit card says "Not paired" and offers Pair… only (no Details, no Unpair…);
     Pair… opens the wizard at the top of Home."""

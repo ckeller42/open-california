@@ -1961,6 +1961,10 @@ let pairingCodeSeen = false;
 // fetch loop running even once the user has navigated away.
 const PAIRING_TERMINAL_STATES = new Set(["bonded", "error", "idle"]);
 
+/** Unpair is offered only with a bond to lose and no flow running: the pairing SM takes a reset only in
+ * idle, error or bonded (pairing.py step, pairing_sm.c) — mid-flow it would do nothing (#602). */
+const canUnpair = () => !!PAIRING && PAIRING_TERMINAL_STATES.has(PAIRING.state) && (PAIRING.state === "bonded" || !!PAIRING.address);
+
 let pairingPolling = false;   // a wizard poll is on the wire (one at a time, like refreshState)
 
 function startPairingPoll() {
@@ -2262,9 +2266,9 @@ function pairingCard() {
     btns.appendChild(retryBtn);
     card.appendChild(btns);
   }
-  // Unpair: available whenever a bond exists to lose, on top of whatever step is showing above
+  // Unpair: available whenever a bond exists to lose and no flow runs, on top of the step above
   // (e.g. still visible next to an "error" from a re-pair attempt on an already-bonded unit).
-  if (p.state !== "resetting" && (p.state === "bonded" || p.address)) {
+  if (canUnpair()) {
     const rbtns = document.createElement("div"); rbtns.className = "btnrow";
     const resetBtn = document.createElement("button"); resetBtn.type = "button"; resetBtn.className = "btn";
     resetBtn.textContent = /** @type {string} */ (t("Unpair…"));
@@ -2421,8 +2425,9 @@ function renderDeviceStatus() {
     unit.appendChild(sumRow(/** @type {string} */ (t("Unit firmware")),
       tf("amb {amb} · comm {comm}", { amb: fw.amb_sw_version ?? "?", comm: fw.comm_version ?? "?" })));
   // the same handlers + confirm as the wizard; only the one that applies
-  dsButtons(unit, addr ? [[/** @type {string} */ (t("Unpair…")), () => unpair(), "danger"]]
-    : [[/** @type {string} */ (t("Pair…")), () => openPairingWizard()]]);
+  // mid-flow with a bond (a re-pair): neither applies — the wizard on Home runs the flow
+  dsButtons(unit, canUnpair() ? [[/** @type {string} */ (t("Unpair…")), () => unpair(), "danger"]]
+    : addr ? [] : [[/** @type {string} */ (t("Pair…")), () => openPairingWizard()]]);
 
   const sat = m.sat;
   if (sat) {   // the ESP satellite (its link to the unit is the Camper unit's Connection above)
