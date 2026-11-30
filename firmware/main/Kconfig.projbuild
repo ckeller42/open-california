@@ -15,6 +15,9 @@ menu "open-california firmware (#154)"
             2. Adds the console command "kvprobe set <hex>" / "kvprobe get", which stores/reads one
                record through cali_kv_set/cali_kv_get (the bond store's NVS path) so the QEMU test
                can prove NVS survives a reboot.
+            3. Sends the diagnostics records to the console ("LOG diag {...}") instead of the SD
+               log, and adds the console command "diagprobe": the next tick writes the diag record
+               at once, not after CALI_DIAG_PERIOD_MS.
 
     config CALI_QEMU_ETH
         bool "QEMU build: the OTA path over QEMU's Ethernet (open_eth) to a local release server"
