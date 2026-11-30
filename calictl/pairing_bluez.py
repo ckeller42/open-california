@@ -87,10 +87,10 @@ class PairingRunner:
 
     async def handle(self, ev, arg=0):
         """Advance the SM by one event, dispatch its actions, (re)arm the timeout timer."""
-        if ev in (EV_CANCEL, EV_RESET):
-            self.address = None  # don't let a stale bond address survive an abandon/reset
         old = self._ps
         self._ps, actions = step(self._ps, ev, arg)
+        if ev in (EV_CANCEL, EV_RESET_DONE) and self._ps != old:
+            self.address = None  # abandoned or unpaired; kept while a failed removal times out
         mine = self._ps  # THIS frame's own transition target -- ACT_VERIFY dispatches a NESTED
         # handle() call (VERIFYING -> BONDED/ERROR) from inside the loop below, which mutates
         # self._ps out from under us; comparing against `self._ps` after the loop would see the
@@ -956,22 +956,29 @@ class BluezTransport:
             the explicit reset/unpair (``ACT_REMOVE_BOND``, the runner's call); the in-flow
             stale-bond drop passes False — the identity is unchanged and ``persist_bond()``
             rewrites the cache once the re-pair succeeds.
+        :raises Exception: BlueZ refused ``RemoveDevice`` for a known device: the bond still
+            exists, so the identity and the cache are kept for a retry (the runner then sends no
+            ``EV_RESET_DONE``, like the ESP's ``remove_bond() != 0``). ``DoesNotExist`` counts as
+            removed. With no device known (a daemon restart), nothing can be removed: logged only.
         """
-        try:
-            adapter = await self._get_interface(self._adapter_path, "org.bluez.Adapter1")
-            await adapter.call_remove_device(self._device_path())
-        except Exception as e:  # off-hardware (no bus) or no address known: never silent (#594)
-            log.warning("pairing: RemoveDevice failed, BlueZ may keep the bond: %r" % (e,))
-        finally:
-            self._found_device = None
-            self._address = None
-            self._path = None
-            self._client = None
-            self._bond_valid = False
+        if self._path or self._address:
+            try:
+                adapter = await self._get_interface(self._adapter_path, "org.bluez.Adapter1")
+                await adapter.call_remove_device(self._device_path())
+            except Exception as e:
+                if "DoesNotExist" not in "%s %s" % (getattr(e, "type", ""), e):
+                    log.warning("pairing: RemoveDevice failed, the bond stays: %r" % (e,))
+                    raise
+        else:
+            log.warning("pairing: no device known since the start, BlueZ may keep the bond")
+        self._found_device = None
+        self._address = None
+        self._path = None
+        self._client = None
+        self._bond_valid = False
         # Clear the persisted address too, else resolve_addr() re-reads it after a reboot and the
-        # daemon re-targets the bond we just removed. Independent of the bluez call above (which
-        # no-ops off-hardware), and best-effort: a cache-clear failure must not surface as a
-        # pairing error.
+        # daemon re-targets the bond we just removed. Best-effort: a cache-clear failure must not
+        # surface as a pairing error.
         if not clear_cache:
             return
         try:

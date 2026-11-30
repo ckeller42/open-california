@@ -69,7 +69,8 @@ but both runners pass the user's cancel on only in a running flow (scanning, con
 waiting_passkey, pairing, verifying): a stale cancel from a second tab never turns a bond into
 `idle` (ESP `web.c`, calictl `PairingRunner.cancel()`, #599). `EV_RESET_DONE` follows
 `ACT_REMOVE_BOND` only when the transport removed the bond; else `RESETTING` ends at its
-timeout (both runners, #594).
+timeout, and the address, the identity and `pairing.json` stay, so Unpair can be retried (both
+runners, #594). BlueZ answering `DoesNotExist` counts as removed.
 
 ### Timeout table
 

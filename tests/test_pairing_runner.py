@@ -327,9 +327,11 @@ def test_a_failed_remove_bond_does_not_finish_the_reset():
         r = PairingRunner(t)
         await _drive_happy_path(r)  # -> BONDED
         await r.reset()
-        return r.state
+        return r.state, r.snapshot()
 
-    assert asyncio.run(_run()).st == pairing.RESETTING
+    state, snap = asyncio.run(_run())
+    assert state.st == pairing.RESETTING
+    assert snap["address"] == "AA:BB:CC:DD:EE:FF"  # the bond still exists: the UI keeps Unpair
 
 
 def test_on_bonded_callback_fires_with_the_persisted_address():
