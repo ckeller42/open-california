@@ -730,7 +730,12 @@ def test_new_code_keeps_polling_past_a_stale_poll(station_pending, order):
             r = route.request
             if r.method == "GET" and not gets:
                 gets.append(route)  # one poll on the wire, answered later by the test
-            elif r.method == "POST" and order == "stale_before_start" and not starts and '"start"' in r.post_data:
+            elif (
+                r.method == "POST"
+                and order == "stale_before_start"
+                and not starts
+                and '"start"' in r.post_data
+            ):
                 starts.append(route)
             else:
                 route.continue_()

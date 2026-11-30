@@ -407,7 +407,7 @@ class Server:
         self._ble: asyncio.Lock | None = None  # created inside run()'s loop (shared)
         self._last = {}  # function -> last DECODED state (for commands)
         self._roof_stop: asyncio.Event | None = None  # lazy, loop-bound: interrupts an in-flight roof move
-        self._roof_standalone_stop_at = float("-inf")  # monotonic arrival of the last roof STOP (release guard)
+        self._roof_standalone_stop_at = float("-inf")  # monotonic arrival of the last roof STOP
         self._roof_view_until = 0.0  # monotonic deadline of the roof view (0 = not viewing)
         self._roof_view_task: asyncio.Future | None = None  # the view loop (_roof_view_loop)
         self._roof_view_wake: asyncio.Event | None = None  # lazy, loop-bound: wakes it on leave
@@ -1009,9 +1009,7 @@ class Server:
         # _roof_move_command is called after run() initializes _ble
         assert self._ble is not None
         if time.monotonic() - self._roof_standalone_stop_at < ROOF_RELEASE_GUARD_S:
-            log.warning(
-                "roof %s refused: arrived just after a STOP (its own release, #239)" % what
-            )
+            log.warning("roof %s refused: arrived just after a STOP (its own release, #239)" % what)
             return None
         # SAFETY: a fresh stop token per press, created BEFORE waiting for the lock. A release that
         # arrives while the press still queues behind a poll/write must find this token "pending"
