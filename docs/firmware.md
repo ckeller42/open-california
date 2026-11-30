@@ -210,12 +210,13 @@ stateDiagram-v2
   VERIFYING --> ERROR : VERIFY_FAIL
   CONNECTING --> SCANNING : CONNECT_FAIL, attempts below 3
   PAIRING --> SCANNING : PAIR_FAIL, attempts below 3
+  WAITING_PASSKEY --> SCANNING : PAIR_FAIL (link drop), attempts below 3
   CONNECTING --> ERROR : CONNECT_FAIL, third attempt
   PAIRING --> ERROR : PAIR_FAIL, third attempt
+  WAITING_PASSKEY --> ERROR : PAIR_FAIL (link drop), third attempt
   SCANNING --> ERROR : TIMEOUT 30 s
   CONNECTING --> ERROR : TIMEOUT 20 s
   PAIRING --> ERROR : TIMEOUT 15 s
-  %% BUG: the state machine ignores PAIR_FAIL in WAITING_PASSKEY, so a link drop while the passkey is typed waits out the 60 s, without a retry
   WAITING_PASSKEY --> ERROR : TIMEOUT 60 s
   VERIFYING --> ERROR : TIMEOUT 10 s
   RESETTING --> ERROR : TIMEOUT 10 s
@@ -229,8 +230,6 @@ stateDiagram-v2
   end note
 ```
 `````
-
-Known bug: the state machine ignores `PAIR_FAIL` in `WAITING_PASSKEY`, so a link drop while the code is read waits out the 60 s ([open issue](https://github.com/ckeller42/open-california/issues/597)).
 
 Source: `calictl/pairing.py: step()` and its line-for-line C twin
 `firmware/components/cali_core/pairing_sm.c: cali_pair_step()`; the timeouts are `TIMEOUT_S`
@@ -247,8 +246,8 @@ Source: `calictl/pairing.py: step()` and its line-for-line C twin
 | `PAIRING` | `PASSKEY_REQUESTED` | `WAITING_PASSKEY` | none |
 | `WAITING_PASSKEY` | `PASSKEY_ENTERED` | `PAIRING` | `SEND_PASSKEY` |
 | `PAIRING` | `PAIR_OK` | `VERIFYING` | `VERIFY` |
-| `CONNECTING` / `PAIRING` | `CONNECT_FAIL` / `PAIR_FAIL` (attempts + 1 below 3) | `SCANNING` | `DISCONNECT`, `START_SCAN` |
-| `CONNECTING` / `PAIRING` | `CONNECT_FAIL` / `PAIR_FAIL` (third attempt) | `ERROR` | `DISCONNECT`; error `connect` / `pair` |
+| `CONNECTING` / `PAIRING` / `WAITING_PASSKEY` | `CONNECT_FAIL` / `PAIR_FAIL` (attempts + 1 below 3) | `SCANNING` | `DISCONNECT`, `START_SCAN` |
+| `CONNECTING` / `PAIRING` / `WAITING_PASSKEY` | `CONNECT_FAIL` / `PAIR_FAIL` (third attempt) | `ERROR` | `DISCONNECT`; error `connect` / `pair` |
 | `VERIFYING` | `VERIFY_OK` | `BONDED` | `PERSIST_BOND` |
 | `VERIFYING` | `VERIFY_FAIL` | `ERROR` | `DISCONNECT`; error `verify` |
 | `RESETTING` | `RESET_DONE` | `IDLE` | none |
@@ -258,7 +257,7 @@ Every other state and event pair is a no-op. Invariants:
 - Only `VERIFY_OK` persists a bond, and only `RESET` removes one; `CANCEL` never touches the bond.
 - `BONDED` has no timeout and leaves only through `CANCEL` or `RESET`.
 - A flow makes at most 3 connect or pair attempts before `ERROR`.
-- A link drop in `WAITING_PASSKEY` has no event of its own: the 60 s timeout ends it.
+- A link drop in `WAITING_PASSKEY` is a `PAIR_FAIL`: it retries at once, like one in `PAIRING`.
 
 ## BLE session
 
@@ -670,8 +669,8 @@ stateDiagram-v2
   RETRYING --> SETUP_AP_RETRYING : TICK 5 min without a join, hotspot up
   SETUP_AP_RETRYING --> SETUP_AP_RETRYING : TICK at the backoff, station restarts
   SETUP_AP_RETRYING --> ONLINE : GOT_IP
-  %% BUG: the old joined network is already overwritten in kv, so a typo here leaves no credentials
   SETUP_AP_RETRYING --> CONNECTING : CREDS_SET, joined_once 0
+  SETUP_AP_RETRYING --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, a wrong password restores the saved network (R_FW_WIFI_ROLLBACK)
   ONLINE --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, hotspot up (R_FW_WIFI_ROLLBACK)
   RETRYING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
   CONNECTING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
@@ -682,15 +681,13 @@ stateDiagram-v2
 ```
 ````
 
-Known bug: a typo in new credentials typed on the reopened hotspot deletes the network that worked ([open issue](https://github.com/ckeller42/open-california/issues/598)).
-
 Source: `firmware/components/cali_core/wifi_sm.c: cali_wifi_step()`, `tick_retrying()` (the twin of
 `tools/wifi_sm_ref.py`); the events come from `wifi_run.c: cali_wifi_run_set_creds()`.
 
 | State | Event (guard) | Next state | Actions |
 |---|---|---|---|
 | any | `CREDS_FORGET` | `SETUP_AP` | `STA_STOP`, `CLEAR_CREDS`, `AP_START`; `joined_once` 0 |
-| `CONNECTING`, `ONLINE`, `RETRYING` | `CREDS_REPLACE` (`joined_once` not 0) | `CONNECTING` | `STA_STOP`, `AP_START`, `STA_START`; `joined_once` 2 |
+| `CONNECTING`, `ONLINE`, `RETRYING`, `SETUP_AP_RETRYING` | `CREDS_REPLACE` (`joined_once` not 0) | `CONNECTING` | `STA_STOP`, `AP_START`, `STA_START`; `joined_once` 2 |
 | `UNPROVISIONED` | `BOOT_NO_CREDS` | `SETUP_AP` | `AP_START` |
 | `UNPROVISIONED` | `BOOT_WITH_CREDS` | `CONNECTING` | `STA_START`; `joined_once` 1 |
 | `SETUP_AP` | `CREDS_SET` | `CONNECTING` | `STA_START` |
@@ -711,7 +708,7 @@ Invariants:
 - A `FAILED` clears credentials only when `joined_once` is 0 (typed in this setup flow).
 - `SETUP_AP` always has the hotspot up; only `ONLINE` closes it.
 - `RESTORE_PREV` follows only a failed join of a replacement (`joined_once` 2).
-- `SETUP_AP_RETRYING` takes new credentials as a setup-flow join (`CREDS_SET`), not as a replacement.
+- `SETUP_AP_RETRYING` takes new credentials as a replacement (`CREDS_REPLACE`) while a saved network exists, so a wrong password restores it; the runner feeds `CREDS_SET` only when none is saved.
 
 Rules the diagram compresses:
 
@@ -804,15 +801,13 @@ stateDiagram-v2
   WATCHING --> CONNECTED : station with an IP after it was away
   WATCHING --> REVERTED : station again, reverted true
   WATCHING --> FAILED : setup mode after it left, or after more than 3 polls
-  %% BUG: no overall timeout, a satellite that never answers at this origin keeps the poll running forever
+  WATCHING --> FORM : no end after JOIN_WATCH_MS (120 s), the watch gives up
   NEXT_ADDRESS --> [*]
   CONNECTED --> [*]
   REVERTED --> FORM
   FAILED --> FORM
 ```
 `````
-
-Known bug: the join poll never gives up when the satellite does not answer at this origin ([open issue](https://github.com/ckeller42/open-california/issues/600)).
 
 Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/api/wifi`
 `last_error` (`JOIN_FAILED`) and `reverted` (`R_FW_WIFI_ROLLBACK`). The poll runs every
@@ -827,6 +822,7 @@ Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/a
 | `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as ‹ip›…" and `http://calictl-esp.local` |
 | `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (‹why›), back on ‹ssid›." |
 | `WATCHING` | setup mode after it left it, or after more than 3 polls | `FAILED` | not found, wrong password, or could not join |
+| `WATCHING` | 120 s (`JOIN_WATCH_MS`) with no other end | `FORM` | "No answer from the satellite."; the watch stops |
 
 Invariants: one join per tap; the password field is cleared once the POST is accepted.
 
@@ -980,20 +976,17 @@ stateDiagram-v2
   CLOSED --> LOADING : open, a cached snapshot that is not idle
   CLOSED --> CHECKLIST : open, no snapshot or idle, poll on
   LOADING --> STEP : first GET /api/pairing, poll 1 s on
-  CHECKLIST --> STEP : Pair now (start), poll re-armed
+  CHECKLIST --> STEP : Pair now (start), poll started when the POST answers a flow in progress
   STEP --> STEP : poll, the step follows the server state
-  STEP --> SENDING : Pair now, Send code, Cancel, Try again, Unpair
-  SENDING --> STEP : POST answer (a snapshot, or a request error row)
+  STEP --> SENDING : Pair now, Send code, Cancel, Try again
+  SENDING --> STEP : POST answer (a snapshot, or a request error row), a GET sent before it is dropped as stale, poll armed while a flow runs
   STEP --> DONE : poll reads bonded, error or idle, poll stops
-  DONE --> SENDING : Try again or Unpair, poll re-armed for start and reset
-  %% BUG: New code is cancel then start, and a poll that answers idle in between stops the re-armed poll, so the card stays on Searching
+  DONE --> SENDING : Try again, or Unpair when a bond exists
   STEP --> SENDING : New code (cancel, then start)
   STEP --> CLOSED : Close, poll stops, the server flow runs on
   DONE --> CLOSED : Close
 ```
 `````
-
-Known bug: "New code" can leave the card on Searching with no poll ([open issue](https://github.com/ckeller42/open-california/issues/595)).
 
 Source: `calictl/webui/app.js: openPairingWizard()`, `pairingCard()`, `pairingAction()`,
 `startPairingPoll()`, `stopPairingPoll()`, `pairingFetch()`. `STEP` is one of the server states
@@ -2060,18 +2053,17 @@ link*, and a tap is an AUTO request with the same confirmation as from `OFF`.
 ```mermaid
 stateDiagram-v2
   [*] --> NO_CARD
-  NO_CARD --> SWITCH_OFF : GET /api/thermostat answers, mode OFF
-  NO_CARD --> SWITCH_ON : GET answers, mode AUTO, DEGRADED, WAITING or STOPPING
+  NO_CARD --> SWITCH_OFF : GET /api/thermostat answers, mode OFF or STOPPING
+  NO_CARD --> SWITCH_ON : GET answers, mode AUTO, DEGRADED or WAITING
   SWITCH_OFF --> SWITCH_OFF : a blocked reason, the switch disabled
   SWITCH_OFF --> CONFIRM : tap, nothing queued
   CONFIRM --> SWITCH_OFF : Cancel
   CONFIRM --> POSTING : OK, POST mode AUTO with confirm and rev
   SWITCH_ON --> POSTING : tap, POST mode OFF without rev
-  %% BUG: in STOPPING the firmware ignores mode OFF (the stop is already held), and the card shows no answer to the tap
   SWITCH_ON --> POSTING : minus or plus, POST target with rev
   SWITCH_OFF --> POSTING : minus or plus, POST target with rev
-  POSTING --> SWITCH_OFF : answer or poll, mode OFF
-  POSTING --> SWITCH_ON : answer or poll, mode not OFF
+  POSTING --> SWITCH_OFF : answer or poll, mode OFF or STOPPING
+  POSTING --> SWITCH_ON : answer or poll, mode not OFF or STOPPING
   POSTING --> POSTING : 409 stale_rev, reload, toast try again
   %% BUG: a queued change other than OFF is dropped without a word when THERMO became null before it ran
   SWITCH_OFF --> NO_CARD : a poll fails or answers 404
@@ -2080,8 +2072,6 @@ stateDiagram-v2
 `````
 
 Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran ([open issue](https://github.com/ckeller42/open-california/issues/608)).
-
-Known bug: in `STOPPING` a tap on OFF changes nothing, because the stop is already held, and the card shows no answer ([open issue](https://github.com/ckeller42/open-california/issues/601)).
 
 Source: `calictl/webui/app.js: thermoLoad()`, `thermoPost()`, the AUTO switch and the stepper in the
 card builder, `thermoConfirmText()`. The POSTs run one after the other (`thermoChain`); `thermoBusy`

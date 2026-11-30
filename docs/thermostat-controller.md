@@ -124,6 +124,7 @@ when a stop waited before the boot ([A stop that waits](#a-stop-that-waits)).
 ```mermaid
 stateDiagram-v2
     [*] --> OFF
+    [*] --> STOPPING: boot with a stored stop th_stop, also with the feature off (R_FW_THERMOSTAT_RUN)
     [*] --> RESUME: boot with th_auto = 1 (R_FW_THERMOSTAT_RUN)
     RESUME --> AUTO: heater heating, checks pass (AUTO_RESUMED)
     RESUME --> WAITING: heater heating, night, not continuous (AUTO_RESUMED)
@@ -141,15 +142,12 @@ stateDiagram-v2
     AUTO --> STOPPING: owner OFF with link down or heater stale, safety stop with link down
     DEGRADED --> STOPPING: owner OFF with link down or heater stale, safety stop with link down
     STOPPING --> OFF: link and fresh heater (stop sent, STOP_DROPPED, RUN_ENDED)
-    STOPPING --> STOPPING: AUTO request refused (AUTO_REFUSED_NO_LINK), owner OFF ignored
-    %% BUG: a reboot in STOPPING boots to OFF with no stop: the heater runs on (th_auto is 0 in STOPPING)
-    %% BUG: an owner AUTO in STOPPING is refused (nearly always) and dropped, and the old OFF runs when the link returns
+    STOPPING --> AUTO: owner AUTO waits for the link and a fresh heater, checks pass, replaces the owner's stop (th_stop erased)
+    STOPPING --> WAITING: owner AUTO waits for the link, checks pass, night, heater not continuous
+    STOPPING --> OFF: owner AUTO waits, an entry check fails (AUTO_REFUSED_*), the owner's stop goes out at the next step
+    STOPPING --> STOPPING: AUTO request while a safety stop is held, owner OFF (the stop already waits, it ends an AUTO that waits)
 ```
 ````
-
-Known bug: a reboot in `STOPPING` loses the waiting stop, and the heater runs on ([open issue](https://github.com/ckeller42/open-california/issues/593)).
-
-Known bug: an owner AUTO in `STOPPING` is refused and dropped, and the old OFF runs when the link returns ([open issue](https://github.com/ckeller42/open-california/issues/596)).
 
 | Mode | Meaning |
 |---|---|
@@ -168,13 +166,10 @@ that stopped meanwhile gives `RUN_ENDED` or `CONTINUOUS_ENDED`; a heater that ch
 
 While a safety stop (`OVERHEAT`, `TARGET_EXCEEDED_AT_MIN_LEVEL`, `BATTERY_LOW`, `DISABLED`) is
 pending or waits in `STOPPING`, an AUTO request gets `STOPPING` and does nothing. A valid AUTO
-request drops the owner's own stop (`USER_OFF`) only while the mode is `OFF` with that stop
-pending. In `STOPPING`, an AUTO request is refused, because the checks need the link and a fresh
-heater, which is the same condition that keeps `STOPPING` alive; the request is not kept, and the
-owner's old stop goes out when the link returns. `RESUME` is not a mode of its own: it is `OFF`
-with the resume after a boot waiting (`thermostat_run.c`, at most 10 min). A reboot in `STOPPING`
-boots to `OFF` without the stop, because the mode is not stored and `th_auto` is 0 in `STOPPING`.
-The last two points are known bugs.
+request drops the owner's own stop (`USER_OFF`) while the mode is `OFF` with that stop pending, or
+in `STOPPING` after the AUTO request has waited for the link ([A stop that waits](#a-stop-that-waits)).
+`RESUME` is not a mode of its own: it is `OFF` with the resume after a boot waiting
+(`thermostat_run.c`, at most 10 min). A stop stored in `th_stop` boots to `STOPPING` and no resume runs.
 
 ### A stop that waits
 

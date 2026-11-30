@@ -915,16 +915,10 @@ stateDiagram-v2
   ARMED --> UNARMED : checklist unticked, page left or tab hidden (view leave)
   ARMED --> ARMED : press within 1 s of the last move start, ignored
   ARMED --> HELD : press Open or Close, ignition on, not blocked, roofHold set, move queued
-  %% BUG: the press goes through the single-flight queue, so a STOP sent at once can overtake a queued press, which then moves without a hold
-  HELD --> ARMED : release anywhere, pointer leaves the button, or Stop, STOP posted out of band
-  %% BUG: a tab hidden mid-hold clears roofArmed but keeps roofHold, so render() stays paused until the next release anywhere
-  HELD --> HELD : tab hidden, view leave, roofHold kept
+  HELD --> ARMED : release anywhere, pointer leaves the button, or Stop, STOP posted out of band, a press still queued is dropped
+  HELD --> UNARMED : tab hidden or page left, roofRelease posts the STOP, roofHold cleared, view leave
 ```
 `````
-
-Known bug: a STOP sent at once can overtake a queued press, and the roof then moves without a hold ([open issue](https://github.com/ckeller42/open-california/issues/592)).
-
-Known bug: a tab hidden during the hold keeps `roofHold`, and the page stays paused until the next release ([open issue](https://github.com/ckeller42/open-california/issues/605)).
 
 Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelease()`, `roofStop()`,
 `roofViewSync()`, `command()`, `processQueue()`. While `roofHold` is set, `command()` and
@@ -935,8 +929,8 @@ Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelea
 | `UNARMED` | checklist ticked | `ARMED` | Open and Close enabled when the ignition is on and no blocking alert |
 | `ARMED` | checklist unticked, view not visible | `UNARMED` | `POST /api/roof {"action":"leave"}` |
 | `ARMED` | pointerdown or Space/Enter on Open/Close, 1 s since the last start | `HELD` | `roofHold` = the direction, `command("roof", dir)` queued |
-| `HELD` | document pointerup, pointercancel, keyup, pointerleave, Stop | `ARMED` | `roofHold` null, `POST /api/command` roof stop at once, `render()` |
-| `HELD` | tab hidden | `HELD` | `roofArmed` false, view leave; `roofHold` stays |
+| `HELD` | document pointerup, pointercancel, keyup, pointerleave, Stop | `ARMED` | `roofHold` null, `POST /api/command` roof stop at once, `render()`; a press still queued is dropped, never sent |
+| `HELD` | tab hidden or page left | `UNARMED` | `roofArmed` false, `roofRelease()` posts the STOP and clears `roofHold`, view leave |
 
 Invariants: STOP never waits in the command queue; the screen is not rebuilt while a move is held.
 

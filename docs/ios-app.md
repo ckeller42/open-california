@@ -359,8 +359,7 @@ stateDiagram-v2
   openPanel --> forgetDevice : bond stale
   collapsed --> openPanel : Pair again
   openPanel --> searching : I'm on that screen, Search
-  %% BUG: Cancel here only hides the scan result (gen), the scan itself runs on
-  searching --> openPanel : Cancel
+  searching --> openPanel : Cancel, the transport ends the scan at once
   searching --> pick : units found
   searching --> noUnit : Bluetooth off or denied, no unit, a scan already runs
   pick --> connecting : the user picks a unit
@@ -380,8 +379,6 @@ stateDiagram-v2
   forgotten --> openPanel : Close
 ```
 `````
-
-Known bug: Cancel in `searching` hides the result, but the scan runs on ([open issue](https://github.com/ckeller42/open-california/issues/604)).
 
 Source: `ios/App/Screens/PairingGuideView.swift: PairingGuide` (`bond()`, `search()`, `found()`,
 `picked()`, `link()`, `finished()`, `cancel()`, `forget()`) and the view's `search()`, `pick()`,
