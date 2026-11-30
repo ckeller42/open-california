@@ -733,6 +733,113 @@ def test_roof_keyboard_hold(ignition_page):
         _roof_stop_cleanup(page)
 
 
+def _roof_press_behind_a_held_command(page):
+    """Arm the roof page, then park one non-roof command in flight (its POST held by the test), so a
+    roof press goes into the client's single-flight queue behind it. Returns (held routes, roof sends)."""
+    page.get_by_text("Roof", exact=True).first.click()
+    page.get_by_role("checkbox").check()
+    expect(page.get_by_role("button", name="open")).to_be_enabled()
+    held = []
+
+    def hold_others(route):
+        body = route.request.post_data or ""
+        if route.request.method == "POST" and '"roof"' not in body:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/command", hold_others)
+    sent = _roof_cmds(page)
+    page.evaluate("command('cooler', 'power', 'on')")
+    _wait_for(page, lambda: held, "the held cooler POST")
+    page.get_by_role("button", name="open").hover()
+    return held, sent
+
+
+def _wait_for(page, cond, what, s=5.0):
+    """Poll ``cond`` while Playwright dispatches its events (a time.sleep would block them)."""
+    end = time.time() + s
+    while time.time() < end:
+        if cond():
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("timed out: " + what)
+
+
+def test_roof_press_released_while_queued_never_leaves(ignition_page):
+    """#592 SAFETY: a press that waits in the command queue behind another command and is released
+    there must never be sent. Its STOP goes out of band at once; a press sent after it would drive
+    the roof with no finger on the button.
+
+    .. test:: A roof press released while it still waits in the web UI's queue is never sent
+       :id: T_ROOF_QUEUED_PRESS_DROPPED
+       :links: R_ROOF_ACTUATE
+    """
+    page = ignition_page
+    try:
+        held, sent = _roof_press_behind_a_held_command(page)
+        page.mouse.down()
+        page.mouse.up()  # released while the press still waits behind the cooler POST
+        _wait_for(page, lambda: "stop" in sent, "the release STOP")
+        held[0].fulfill(status=200, content_type="application/json", body='{"ok": true, "applied": true}')
+        page.wait_for_timeout(1500)  # the queue drains
+        assert sent == ["stop"], sent
+        assert page.evaluate("queue.length === 0 && inflight === null")
+    finally:
+        _roof_stop_cleanup(page)
+
+
+def test_roof_press_still_held_when_its_turn_comes_is_sent(ignition_page):
+    """#592: a queued press that is still held when the command before it ends goes out as usual.
+
+    .. test:: A roof press still held when its turn in the queue comes is sent
+       :id: T_ROOF_QUEUED_PRESS_HELD
+       :links: R_ROOF_ACTUATE
+    """
+    page = ignition_page
+    try:
+        held, sent = _roof_press_behind_a_held_command(page)
+        page.mouse.down()
+        held[0].fulfill(status=200, content_type="application/json", body='{"ok": true, "applied": true}')
+        _wait_for(page, lambda: "open" in sent, "the held press")
+        page.mouse.up()
+        _wait_for(page, lambda: "stop" in sent, "the release STOP")
+        assert sent[:2] == ["open", "stop"], sent
+    finally:
+        _roof_stop_cleanup(page)
+
+
+def test_roof_hidden_tab_ends_the_hold(ignition_page):
+    """#605: hiding the tab mid-hold ends the hold in the page too: STOP goes out and the screen
+    renders again (a held roof suppresses every render).
+
+    .. test:: Hiding the tab during a roof hold sends STOP and clears the hold
+       :id: T_ROOF_HIDDEN_TAB_RELEASES
+       :links: R_ROOF_ACTUATE
+    """
+    page = ignition_page
+    page.get_by_text("Roof", exact=True).first.click()
+    page.get_by_role("checkbox").check()
+    open_btn = page.get_by_role("button", name="open")
+    expect(open_btn).to_be_enabled()
+    open_btn.hover()
+    sent = _roof_cmds(page)
+    try:
+        page.mouse.down()
+        _wait_for(page, lambda: "open" in sent, "the press")
+        page.evaluate(
+            """() => {
+              Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+              Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+              document.dispatchEvent(new Event('visibilitychange'));
+            }"""
+        )
+        _wait_for(page, lambda: "stop" in sent, "the STOP of the hidden tab")
+        assert page.evaluate("roofHold") is None
+    finally:
+        _roof_stop_cleanup(page)
+
+
 def test_roof_page_opens_and_leaves_the_roof_view(page):
     # The app's roof screen streams its SafetyCounter while open (CAPTURE 2026-10-10); the web UI
     # tells the daemon the same: opening the Roof page posts {"action":"view"}, leaving it "leave".

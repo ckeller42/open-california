@@ -1527,7 +1527,12 @@ async function processQueue() {
   /** @type {Record<string, any>} */
   const body = { function: inflight.fn, what: inflight.what, value: inflight.value, confirm: true };
   const until = Date.now() + CMD_LINK_WAIT_MS;
+  let dropped = false;
   for (;;) {
+    // SAFETY (#592): a roof move leaves only while its button is still held. A press queued behind
+    // another command and released meanwhile already sent its STOP out of band; sending the press
+    // after that STOP would drive the roof with no finger on the button.
+    if (inflight.fn === "roof" && inflight.what !== "stop" && roofHold !== inflight.what) { dropped = true; break; }
     // the wall clock at each try: a retry can cross the wake-up time the first try saw
     if (inflight.fn === "lighting" && inflight.what === "wakeup") body.local_now = localNow();
     try {
@@ -1549,7 +1554,8 @@ async function processQueue() {
   const done = inflight;
   inflight = null;
   const expected = satellite() ? expectedState(done) : null;
-  if (res && res.note) toast(res.note, res.ok ? "ok" : "warn");   // the remote hub's word (hub.js)
+  if (dropped) { /* released before it left: nothing was sent, nothing to report */ }
+  else if (res && res.note) toast(res.note, res.ok ? "ok" : "warn");   // the remote hub's word (hub.js)
   else if (res && res.ok && res.refused) toast(res.refused, "warn");   // physical precondition not met
   else if (res && res.ok && res.applied === true) toast("✓ Applied", "ok");
   // The ESP satellite has no readback (applied is always null): confirm from the unit's own state.
@@ -4974,7 +4980,7 @@ function roofViewPost(action) {
 }
 function roofViewSync() {
   const on = view === "roof" && isCalictl() && !readOnly() && document.visibilityState === "visible";
-  if (!on) roofArmed = false;
+  if (!on) { roofArmed = false; roofRelease(); }   // a hidden tab or a left page ends a held move here too (#605)
   if (on && Date.now() - roofViewAt >= ROOF_VIEW_REFRESH_MS) {
     roofViewAt = Date.now();
     roofViewPost("view");
