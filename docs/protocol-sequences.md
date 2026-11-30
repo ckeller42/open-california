@@ -855,11 +855,11 @@ screen:
   queues behind a poll or another write cancels the move before it starts. That holds only for a
   press that has already reached the daemon. The web UI sends STOP out of band, but a press goes
   through its single-flight command queue; a press that waits there behind another command and is
-  released before it leaves is dropped and never sent (#592). Any STOP, also one that ends a move
+  released before it leaves is dropped and never sent. Any STOP, also one that ends a move
   still in flight, starts the `ROOF_RELEASE_GUARD_S` (0.25 s) window in which a late press is
   refused. A new press stops an earlier one. The interval wait is interruptible, so STOP follows a
   release at once. A cancelled move (shutdown) still attempts STOP. A hidden tab or a left roof
-  page ends the hold in the web UI too: it sends STOP and posts `leave` (#605).
+  page ends the hold in the web UI too: it sends STOP and posts `leave`.
 * A **standalone STOP** (nothing in flight) is a zero-length roof move: on the view's stream
   (already STOP), or over the live session, or else an own connection with the heartbeat on,
   one STOP with a live counter. It never waits `ARM_DELAY_S`. The web UI ignores a move press
