@@ -704,3 +704,47 @@ def test_a_late_hub_answer_after_leaving_the_step_is_harmless(station_pending):
         expect(pg.locator("#setup-check")).to_be_visible()
         held[0].continue_()  # the late answer arrives now
         pg.wait_for_timeout(500)
+
+
+STALE_IDLE = '{"state": "idle", "attempts": 0, "error": null, "address": null, "radio_busy": false}'
+
+
+@pytest.mark.parametrize("order", ["stale_after_start", "stale_before_start"])
+def test_new_code_keeps_polling_past_a_stale_poll(station_pending, order):
+    """#595: "New code" is cancel, then start. A 1 s poll GET sent before them can answer the old
+    "idle" after (or before) the start reply. That stale answer must neither show "idle" nor stop
+    the poll: the flow walks on to the code step.
+
+    .. test:: A stale pairing poll after New code neither overwrites the flow nor stops the poll
+       :id: T_UI_PAIRING_STALE_POLL
+       :links: R_FW_PAIRING_WIZARD
+    """
+    stub = station_pending
+    with _page(stub, "/#setup/pair", "en-US") as pg:
+        pg.get_by_role("button", name="Pair now", exact=True).click()
+        expect(pg.locator("#pairing-passkey")).to_be_visible()
+        stub.pairing_scan_polls = 2  # the next start needs live polls to reach the code step
+        gets, starts = [], []
+
+        def on_route(route):
+            r = route.request
+            if r.method == "GET" and not gets:
+                gets.append(route)  # one poll on the wire, answered later by the test
+            elif r.method == "POST" and order == "stale_before_start" and not starts and '"start"' in r.post_data:
+                starts.append(route)
+            else:
+                route.continue_()
+
+        pg.route("**/api/pairing", on_route)
+        _wait(pg, lambda: gets, "a poll on the wire")
+        pg.click("#pairing-newcode")
+        if order == "stale_after_start":
+            _wait(pg, lambda: len(stub.pairing_posts) >= 3, "the second start")
+            pg.wait_for_timeout(300)  # its reply lands
+            gets[0].fulfill(status=200, content_type="application/json", body=STALE_IDLE)
+        else:
+            _wait(pg, lambda: starts, "the second start on the wire")
+            gets[0].fulfill(status=200, content_type="application/json", body=STALE_IDLE)
+            pg.wait_for_timeout(300)
+            starts[0].continue_()
+        expect(pg.locator("#pairing-passkey")).to_be_visible(timeout=8000)

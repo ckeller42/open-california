@@ -1941,9 +1941,17 @@ let pairingFetched = false;            // the one-off load-time fetch (refreshSt
 /** @type {ReturnType<typeof setInterval>|null} */
 let pairingTimer = null;
 
+/** Bumped when a POST /api/pairing starts and when it answers: a GET sent before is stale (#595). */
+let pairingGen = 0;
+/** @returns {Promise<boolean>} false: the answer was stale (a POST ran meanwhile) and is dropped */
 async function pairingFetch() {
-  try { PAIRING = await api("/api/pairing"); } catch (e) { /* transient -- keep the last snapshot */ }
+  const gen = pairingGen;
+  let snap = null;
+  try { snap = await api("/api/pairing"); } catch (e) { /* transient -- keep the last snapshot */ }
+  if (gen !== pairingGen) return false;
+  if (snap) PAIRING = snap;
   if (PAIRING && PAIRING.state === "waiting_passkey") pairingCodeSeen = true;
+  return true;
 }
 /** This flow reached the code step: a later "timeout" is the code wait, not "no vehicle found". */
 let pairingCodeSeen = false;
@@ -1962,7 +1970,9 @@ function startPairingPoll() {
     // behind a stalled one (WebKit would; Chromium/Firefox hold same-URL GETs themselves).
     if (pairingPolling) return;
     pairingPolling = true;
-    try { await pairingFetch(); } finally { pairingPolling = false; }
+    let fresh = false;
+    try { fresh = await pairingFetch(); } finally { pairingPolling = false; }
+    if (!fresh) return;   // a POST answered meanwhile: its snapshot stands, the next tick asks again
     const ae = document.activeElement;
     // don't clobber the user mid-type (the field is focused on entry), but leave a step that has ended
     if (!(ae && ae.id === "pairing-passkey" && PAIRING && PAIRING.state === "waiting_passkey")) {
@@ -2023,12 +2033,12 @@ const SAT_PAIRING_ERROR_HINT = {
  */
 async function pairingAction(action, value, confirmFlag) {
   if (pairingBusy) return;   // one POST per tap: the card's buttons are disabled while it runs
-  if (action === "start" || action === "reset") { pairingCodeSeen = false; startPairingPoll(); }  // re-arm: a new flow begins
+  if (action === "start" || action === "reset") pairingCodeSeen = false;   // a new flow begins
   /** @type {Record<string, any>} */
   const body = { action };
   if (value !== undefined) body.value = value;
   if (confirmFlag) body.confirm = true;
-  pairingBusy = true; pairingReqError = "";
+  pairingBusy = true; pairingReqError = ""; pairingGen++;
   render();
   let res = null;
   try {
@@ -2036,12 +2046,14 @@ async function pairingAction(action, value, confirmFlag) {
     res = await api("/api/pairing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
                                       signal: AbortSignal.timeout(35000) });
   } catch (e) { /* res stays null */ }
-  pairingBusy = false;
+  pairingBusy = false; pairingGen++;
   if (res && res.state) PAIRING = res;              // a real snapshot -> adopt it
   // never a raw error enum: known request errors get their own text, anything else the generic one.
   // A row in the card, not a toast: it stays until the next request.
   else pairingReqError = PAIRING_REQUEST_ERROR_MSG[(res && res.error) || ""] || "Pairing request failed";
   if (PAIRING && PAIRING.state === "waiting_passkey") pairingCodeSeen = true;
+  // a flow in progress is polled, whatever a poll that was on the wire meanwhile did (#595)
+  if (PAIRING && !PAIRING_TERMINAL_STATES.has(PAIRING.state)) startPairingPoll();
   render();
 }
 
