@@ -204,8 +204,7 @@ def test_diag_record_has_the_lwip_task_stack(qemu):
        :links: R_FW_DIAG_LOG
     """
     s = qemu.boot()
-    s.expect("STATE", lambda v: v["state"] == "idle", timeout=90)
-    s.expect("LOG eth: up 10.0.2.", timeout=90)  # the lwIP task runs
+    s.expect("LOG eth: up 10.0.2.", timeout=90)  # the lwIP task runs (STATE may come before or after)
     s.send("diagprobe")
     rec = s.expect("LOG diag", lambda v: isinstance(v, dict) and v.get("ev") == "diag", timeout=30)
     assert "owner" in rec["stack_min"], rec  # the record itself is complete
