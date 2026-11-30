@@ -1532,7 +1532,7 @@ async function processQueue() {
     // SAFETY (#592): a roof move leaves only while its button is still held. A press queued behind
     // another command and released meanwhile already sent its STOP out of band; sending the press
     // after that STOP would drive the roof with no finger on the button.
-    if (inflight.fn === "roof" && inflight.what !== "stop" && roofHold !== inflight.what) { dropped = true; break; }
+    if (inflight.fn === "roof" && inflight.what !== "stop" && roofHold !== inflight.what) { dropped = true; res = { ok: false }; break; }
     // the wall clock at each try: a retry can cross the wake-up time the first try saw
     if (inflight.fn === "lighting" && inflight.what === "wakeup") body.local_now = localNow();
     try {
@@ -3218,9 +3218,12 @@ async function satOta(body) {
 }
 
 // --- the WiFi box's join (first setup over the hotspot; Change network… online, PR D) -------------
-/** @type {{ssid: string, polls: number, left: boolean, away: boolean}|null} a join being watched
- * (away: seen off station or unreachable since the POST) */
+/** @type {{ssid: string, polls: number, left: boolean, away: boolean, until: number}|null} a join being
+ * watched (away: seen off station or unreachable since the POST; until: when the watch gives up) */
 let joining = null;
+// The watch's bound (#600): a wrong password is back on the old network within a minute; a satellite
+// that joined the new network (or opened its hotspot) never answers at this address again.
+const JOIN_WATCH_MS = 120000;
 /** @type {SatWifi|null} the last polled device.wifi */
 let satWifi = null;
 let wifiOpen = false, formShown = false;
@@ -3346,7 +3349,7 @@ async function satJoin(ssid, psk, hotspot) {
     sqInput("psk").value = "";
     msg.className = "note";
     msg.textContent = tf("Connecting to {ssid}…", { ssid: ssid });
-    joining = { ssid: ssid, polls: 0, left: false, away: hotspot };
+    joining = { ssid: ssid, polls: 0, left: false, away: hotspot, until: Date.now() + JOIN_WATCH_MS };
     if (hotspot) joinedHere = true;
     setTimeout(satWatchJoin, NET_PAGE_POLL_MS);
   } catch (e) {
@@ -3387,6 +3390,11 @@ async function satWatchJoin() {
       joining = null;
     }
   } catch (e) { j.away = true; }   // gone (it left the network): keep watching
+  if (joining === j && Date.now() >= j.until) {   // never back here: the Switching panel says what next
+    msg.className = "warn";
+    msg.textContent = T("No answer from the satellite.");
+    joining = null;
+  }
   if (joining === j) setTimeout(satWatchJoin, NET_PAGE_POLL_MS);
   else satUpdate();
 }

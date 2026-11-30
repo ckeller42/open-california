@@ -308,7 +308,9 @@ closes 30 seconds later).
 
   If the satellite comes back on the same network, the screen shows *Connected as …* by itself — or,
   when the new network did not work, *The new network didn't work (wrong password); back on
-  <network>.*
+  <network>.* If it does not answer at the same address for two minutes (it joined the other
+  network, or it opened the setup hotspot), the screen stops waiting and shows *No answer from the
+  satellite.*; the steps of *Switching networks* stay on the screen.
 - **A different network, over the setup hotspot:** join the setup hotspot when it is open (above)
   and pick the new network on the *WiFi setup* screen — or, on the USB console, `wifi set <network> <password>` at
   any time. The new details replace the old ones and the satellite joins with them right away. If

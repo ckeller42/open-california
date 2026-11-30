@@ -191,6 +191,7 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.e2e.test_gui.test_roof_hidden_tab_ends_the_hold
 .. autofunction:: tests.e2e.test_first_setup.test_new_code_keeps_polling_past_a_stale_poll
 .. autofunction:: tests.e2e.test_satellite.test_unpair_shows_only_while_no_flow_runs
+.. autofunction:: tests.e2e.test_satsettings.test_a_change_that_never_comes_back_stops_watching
 .. autofunction:: tests.e2e.test_gui.test_wakeup_light_time_and_switch_reach_the_unit
 .. autofunction:: tests.e2e.test_gui.test_door_contact_switch_round_trips
 .. autofunction:: tests.e2e.test_gui.test_front_door_lights_switch_follows_the_unit_screen
