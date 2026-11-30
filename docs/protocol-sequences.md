@@ -1284,7 +1284,7 @@ CoreS3) or from the web wizard (`/api/pairing`), by the platform-free C twin of 
   prints a `STATE` line with the identity address.
 * A failed connect or pairing retries from a fresh scan, up to the state machine's attempt
   limit, then ERROR. Every state has the same timeouts as `calictl.pairing`. As on the Pi, a
-  link drop while waiting for the passkey is a pairing failure: it retries at once (#597).
+  link drop while waiting for the passkey is a pairing failure: it retries at once.
 * The bond itself is persisted by NimBLE's store callbacks into the platform key-value store
   (NVS on the chip). The runner's persist step has nothing left to do.
 * **Bonded session** (`cali_session`): the `1003` heartbeat starts at once and then runs for

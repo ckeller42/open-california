@@ -137,7 +137,7 @@ the QEMU image) — `firmware/components/cali_core/include/cali_console.h`:
 connection is a separate matter the console does not report — the same split calictl's
 `/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey is a
 pairing failure (`EV_PAIR_FAIL`): it retries from a fresh scan at once, in the C port and in
-`calictl/pairing.py` alike (golden-vector parity, #597).
+`calictl/pairing.py` alike (golden-vector parity).
 
 ## BLE session
 
