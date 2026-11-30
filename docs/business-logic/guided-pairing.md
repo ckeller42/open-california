@@ -44,6 +44,8 @@ stateDiagram-v2
   PAIRING --> VERIFYING: EV_PAIR_OK
   PAIRING --> SCANNING: EV_PAIR_FAIL (attempts remain)
   PAIRING --> ERROR: EV_PAIR_FAIL (attempts exhausted)
+  WAITING_PASSKEY --> SCANNING: EV_PAIR_FAIL (link drop, attempts remain)
+  WAITING_PASSKEY --> ERROR: EV_PAIR_FAIL (attempts exhausted)
   VERIFYING --> BONDED: EV_VERIFY_OK
   VERIFYING --> ERROR: EV_VERIFY_FAIL
   BONDED --> RESETTING: EV_RESET
@@ -62,7 +64,12 @@ Not drawn (to keep the diagram legible — see `calictl/pairing.py` for the exac
 `EV_TIMEOUT` fires from any state with an armed timer straight to `ERROR(ERR_TIMEOUT)`, and
 `EV_CANCEL` fires from any active state straight to `IDLE` — both run the same connection
 cleanup (`ACT_STOP_SCAN` from `SCANNING`, `ACT_DISCONNECT` from `CONNECTING`/`WAITING_PASSKEY`/
-`PAIRING`/`VERIFYING`, nothing from terminal states).
+`PAIRING`/`VERIFYING`, nothing from terminal states). The SM takes `EV_CANCEL` in every state,
+but both runners pass the user's cancel on only in a running flow (scanning, connecting,
+waiting_passkey, pairing, verifying): a stale cancel from a second tab never turns a bond into
+`idle` (ESP `web.c`, calictl `PairingRunner.cancel()`, #599). `EV_RESET_DONE` follows
+`ACT_REMOVE_BOND` only when the transport removed the bond; else `RESETTING` ends at its
+timeout (both runners, #594).
 
 ### Timeout table
 
@@ -191,7 +198,9 @@ Bluetooth jobs at once. The how-to for owners is
   scan on every failed poll would itself be one more client competing for discovery, working
   against the very radio the wizard needs quiet. `_meta.paired` reports this state to the UI.
 - **A unit change forgets the old unit's state** (#254, `R_SERVE_UNIT_CHANGE_FORGETS`). On
-  unpair (reset) and on a bond to an address other than the daemon's current target,
+  an unpair that took effect (the wizard is back in `idle`; mid-flow the SM ignores `EV_RESET`,
+  #602) the daemon also drops its target (`dev.addr` back to `device.UNPAIRED_ADDR`, so no poll
+  connects to the removed unit) and releases a live session (#594). On unpair and on a bond to an address other than the daemon's current target,
   `Server._forget_unit_state` clears the decoded-state cache — including the lighting config
   latch (wake-up, door contact, stored favourites) — the last-poll time and the water baseline,
   in memory and in `last_state.json`. Otherwise unit A's config would gate unit B's commands or

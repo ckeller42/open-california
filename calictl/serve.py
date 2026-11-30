@@ -30,7 +30,7 @@ from . import (
     session,
 )
 from . import log as _log
-from .device import CamperDevice, ConnectionUnavailable, pairing_cache_path
+from .device import UNPAIRED_ADDR, CamperDevice, ConnectionUnavailable, pairing_cache_path
 
 log = _log.get(__name__)
 
@@ -718,7 +718,12 @@ class Server:
             self._ensure_pairing_runner()
             assert self._pairing is not None  # _ensure_pairing_runner() just set it
             await self._pairing.reset()
-            self._forget_unit_state()  # unpaired: no unit's state is current any more
+            # Only an unpair that took effect: mid-flow EV_RESET is a no-op (#602), and a failed
+            # bond removal stays resetting until its timeout -- the bond, and the target, remain.
+            if self._pairing.snapshot()["state"] == "idle":
+                self._forget_unit_state()  # unpaired: no unit's state is current any more
+                self.dev.addr = UNPAIRED_ADDR  # stop polling the removed unit until a new bond (#594)
+                await self._sessions.set_mode("disconnect")  # drop a live session to it
         return self.pairing_snapshot()
 
     def _forget_unit_state(self):
@@ -730,8 +735,10 @@ class Server:
            :status: implemented
            :tags: serve, pairing, lighting
 
-           On unpair, and on a bond to an address other than the one the daemon targets, the
-           daemon shall clear its decoded-state cache (incl. the lighting config latch), the
+           On an unpair that took effect (not a mid-flow no-op), the daemon shall stop targeting
+           the old unit (unpaired placeholder address, live session released). On that unpair,
+           and on a bond to an address other than the one the daemon targets, the daemon shall
+           clear its decoded-state cache (incl. the lighting config latch), the
            last-poll time and the water baseline, in memory and in its state file, so no gate,
            carried field or display uses another unit's state (#254). Re-bonding the same address
            keeps the cache.

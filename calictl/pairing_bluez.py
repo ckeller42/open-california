@@ -28,6 +28,7 @@ from calictl.pairing import (
     ACT_STOP_SCAN,
     ACT_VERIFY,
     BONDED,
+    CONNECTING,
     ERR_NAMES,
     ERR_NONE,
     ERROR,
@@ -46,7 +47,11 @@ from calictl.pairing import (
     EV_VERIFY_FAIL,
     EV_VERIFY_OK,
     IDLE,
+    PAIRING,
+    SCANNING,
     STATE_NAMES,
+    VERIFYING,
+    WAITING_PASSKEY,
     PairingState,
     step,
 )
@@ -142,6 +147,7 @@ class PairingRunner:
                 await t.disconnect()
             elif act == ACT_REMOVE_BOND:
                 await t.remove_bond()
+                await self.handle(EV_RESET_DONE)  # only once it worked, like runner.c (#594)
         except Exception as e:
             if act == ACT_PERSIST_BOND:
                 # BlueZ owns the real bond regardless of this cache write -- the bond
@@ -156,7 +162,8 @@ class PairingRunner:
                 await self.handle(EV_PAIR_FAIL)
             elif act == ACT_VERIFY:
                 await self.handle(EV_VERIFY_FAIL)
-            # scan/disconnect/remove_bond errors: nothing else can retry them here, just log
+            # scan/disconnect errors: nothing else can retry them here, just log; a remove_bond
+            # error leaves RESETTING to its timeout (the bond may still exist)
             return
 
         if act == ACT_VERIFY:
@@ -173,11 +180,15 @@ class PairingRunner:
         await self.handle(EV_START)
 
     async def cancel(self):
-        await self.handle(EV_CANCEL)
+        """Abandon a running flow. A stale cancel (a second tab) in idle/bonded/error/resetting is
+        ignored, like the ESP's ``/api/pairing`` (web.c): it must not drop a bond (#599)."""
+        if self._ps.st in (SCANNING, CONNECTING, WAITING_PASSKEY, PAIRING, VERIFYING):
+            await self.handle(EV_CANCEL)
 
     async def reset(self):
+        """Unpair: ``ACT_REMOVE_BOND``, then ``EV_RESET_DONE`` once the transport removed the bond.
+        A no-op mid-flow (the SM takes ``EV_RESET`` only in bonded/error/idle)."""
         await self.handle(EV_RESET)
-        await self.handle(EV_RESET_DONE)
 
     async def enter_passkey(self, pk):
         await self.handle(EV_PASSKEY_ENTERED, pk)
@@ -949,8 +960,8 @@ class BluezTransport:
         try:
             adapter = await self._get_interface(self._adapter_path, "org.bluez.Adapter1")
             await adapter.call_remove_device(self._device_path())
-        except Exception:
-            pass
+        except Exception as e:  # off-hardware (no bus) or no address known: never silent (#594)
+            log.warning("pairing: RemoveDevice failed, BlueZ may keep the bond: %r" % (e,))
         finally:
             self._found_device = None
             self._address = None
