@@ -211,8 +211,10 @@ tier (`test_host_e2e.py`) and hardware.
   `build-qemu/qemu_flash.bin`): `idf.py qemu`'s esp32s3 arguments (machine, eFuse image, watchdog
   off), except that the flash image is merged (`esptool merge-bin`, padded to 16MB) only when it
   is missing or older than the app — `idf.py qemu` re-merges on every run and so wipes NVS — and
-  UART0 is `-serial stdio -monitor none` (no QEMU monitor multiplexed onto the console stream).
-  Delete the flash file for a factory-fresh chip. Stop QEMU with SIGTERM.
+  UART0 is `-serial stdio -monitor none` (no QEMU monitor multiplexed onto the console stream), and
+  both cores run on one host thread (`-accel tcg,thread=single`): with QEMU's default multi-threaded
+  TCG a flash cache MMU remap (`esp_partition_mmap`, e.g. `ota status`) crashed QEMU in about half
+  of the CI runs (#613). Delete the flash file for a factory-fresh chip. Stop QEMU with SIGTERM.
 - **Test:** `tests/firmware/test_qemu_boot.py` (skipped unless `CALI_QEMU=1`, and when
   `qemu-system-xtensa` is not on `PATH`): boot -> `LOG ble: controller unavailable` + idle `STATE`,
   `status` -> idle, `kvprobe set 0a0b0c`, power off, boot the same flash file, `kvprobe get` ->

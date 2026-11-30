@@ -125,6 +125,23 @@ def test_boots_with_sensors_flag_on(qemu):
     assert sum(line.startswith(BOOT_BANNER) for line in s2.log) == 1, "rebooted:\n" + "\n".join(s2.log)
 
 
+def test_repeated_otadata_reads_keep_the_emulator_alive(qemu):
+    """#613: ``ota status`` reads otadata through ``esp_partition_mmap``/``munmap`` (IDF
+    ``esp_ota_get_state_partition``), which remaps the flash cache MMU while the other core runs.
+    Under QEMU's default multi-threaded TCG that remap races the second vCPU: QEMU aborts
+    (``atomic_mmu_lookup: code should not be reached``, ``Bad ram pointer``, glibc heap corruption)
+    or the guest takes a false ``LoadStorePIFAddrError``. 300 reads crashed 6 of 10 boots with
+    multi-threaded TCG and 0 of 10 with ``run_qemu.sh``'s ``-accel tcg,thread=single``."""
+    s = qemu.boot()
+    s.expect("LOG eth: up 10.0.2.", timeout=90)
+    for _ in range(300):
+        s.send("ota status")
+        s.expect("LOG ota: fw=")
+    s.send("status")
+    assert s.expect("STATE")["state"] == "idle"
+    assert sum(line.startswith(BOOT_BANNER) for line in s.log) == 1, "rebooted:\n" + "\n".join(s.log)
+
+
 def _otadata_entry(seq, state):
     """One ``esp_ota_select_entry_t`` (esp_flash_partitions.h): seq, 20 label bytes, state, CRC32 of
     seq as the bootloader computes it (``esp_rom_crc32_le(UINT32_MAX, &seq, 4)``, = otatool.py)."""
