@@ -130,6 +130,11 @@ public actor FakeCamperTransport: CamperTransport {
     public func requirePairingOnNextConnect() { pairingRequiredOnConnect = true }
     /// The next `connect()` finds no adopted unit: `.notPaired`, no link.
     public func notPairedOnNextConnect() { notPairedOnConnect = true }
+    /// A pairing scan stays open until `cancel()` (the real one runs its window out).
+    public func holdScan(_ on: Bool) { holdScan = on }
+    private var holdScan = false
+    /// A held pairing scan is running.
+    public private(set) var scanning = false
     /// The units a pairing scan finds (none: the scan throws `.noUnitFound`).
     public func setCandidates(_ list: [PairingCandidate]) { candidates = list }
 
@@ -199,6 +204,7 @@ public actor FakeCamperTransport: CamperTransport {
     public private(set) var cancels = 0
     public func cancel() {
         cancels += 1
+        scanning = false  // like the real transport: a running scan ends now
         pairingOpen = false
         if connectPending {
             connectPending = false
@@ -237,8 +243,15 @@ public actor FakeCamperTransport: CamperTransport {
     }
 
     /// Like the real transport: Bluetooth off throws, an empty scan throws `.noUnitFound`; strongest first.
-    public func pairingCandidates(window: Duration) throws -> [PairingCandidate] {
+    /// With `holdScan` on, a scan stays open until `cancel()`; a second scan meanwhile is `.busy`.
+    public func pairingCandidates(window: Duration) async throws -> [PairingCandidate] {
         if let unavailable { throw PairingScanError.bluetooth(unavailable) }
+        if scanning { throw PairingScanError.busy }
+        if holdScan {
+            scanning = true
+            while scanning { try await Task.sleep(for: .milliseconds(5)) }
+            throw CancellationError()
+        }
         guard !candidates.isEmpty else { throw PairingScanError.noUnitFound }
         return candidates.sorted { $0.rssi > $1.rssi }
     }

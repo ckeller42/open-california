@@ -31,6 +31,28 @@ struct PairingGuideTests {
         #expect(g.step == .openPanel)
     }
 
+    /// Cancel during the search ends the scan at once, so a new search answers with the units, not
+    /// "busy" (a scan that ran on made it busy until its window ended). The fake holds the scan open
+    /// until the transport is cancelled, as the real one does since this fix.
+    ///
+    /// - Test: T_IOS_GUIDE_CANCEL_SCAN
+    /// - Verifies: R_IOS_PAIRING
+    @Test func cancelDuringSearchEndsTheScan() async throws {
+        let fake = FakeCamperTransport(frames: [:], candidates: Self.units)
+        let store = CamperStore(session: CamperSession(transport: fake, clock: ContinuousClock()))
+        await fake.holdScan(true)
+        var g = PairingGuide()
+        g.search()
+        let search = Task { await store.pairingCandidates() }
+        while !(await fake.scanning) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await store.pairingCandidates() == .failure(.busy))  // the scan is on
+        if g.cancel() { await store.cancelPairing() }  // the guide's Cancel
+        _ = await search.value
+        #expect(await !fake.scanning)
+        await fake.holdScan(false)
+        #expect(await store.pairingCandidates() == .success(Self.units))  // a new search is allowed
+    }
+
     /// The guide runs in the order of R_IOS_PAIRING: (1) open "Gerät verbinden" on the camper panel,
     /// search, pick the unit; (2) the iOS dialog: compare the code with the camper screen and type
     /// it in; (3) done. An iPhone that is already paired skips step 2. Every waiting step can be

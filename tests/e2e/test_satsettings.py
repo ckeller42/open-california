@@ -683,6 +683,39 @@ def test_change_network_switches_and_comes_back(station, locale, lang):
         expect(panel).to_be_hidden()
 
 
+def test_a_change_that_never_comes_back_stops_watching(station):
+    """#600: after Switch network the page watches GET /api/wifi until the satellite answers again
+    here. When it never does (it joined the new network, or opened its hotspot) the watch ends after
+    JOIN_WATCH_MS: "No answer from the satellite." and no more polls; the Switching panel with its
+    next steps stays.
+
+    .. test:: The watch of a network change gives up when the satellite never answers again
+       :id: T_UI_WIFI_JOIN_WATCH_ENDS
+       :links: R_FW_WIFI_ROLLBACK
+    """
+    with _settings(station, allow=("ERR_EMPTY_RESPONSE",)) as pg:
+        pg.clock.install()
+        pg.click("#wifi-change")
+        pg.fill("#ssid-name", "minsel")
+        pg.fill("#psk", "test-psk-1234")
+        pg.click("#connect")
+        pg.locator("#wifi-acts button.danger").click()
+        _wait(pg, lambda: station.wifi_posts, "the join POST")
+        station.down = True  # it never comes back at this address
+        gets = []
+        pg.on("request", lambda r: gets.append(1) if r.method == "GET" and "/api/wifi" in r.url else None)
+        msg = pg.locator("#setup-msg")
+        for _ in range(int(150000 / CONSTS["NET_PAGE_POLL_MS"])):  # 150 s of page time
+            pg.clock.run_for(CONSTS["NET_PAGE_POLL_MS"])
+            pg.wait_for_timeout(30)
+        expect(msg).to_have_text("No answer from the satellite.")
+        expect(pg.locator("#wifi-switch")).to_be_visible()
+        n = len(gets)
+        pg.clock.run_for(5 * CONSTS["NET_PAGE_POLL_MS"])
+        pg.wait_for_timeout(300)
+        assert len(gets) == n, "the watch still polls"
+
+
 @pytest.mark.parametrize("locale,lang", LOCALES)
 def test_a_failed_change_says_it_is_back_on_the_old_network(station, locale, lang):
     """PR D: the satellite answers again on the old network with ``reverted`` — the box says the new

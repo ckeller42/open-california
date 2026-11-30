@@ -983,6 +983,30 @@ def test_roof_press_arriving_after_its_own_release_never_moves(monkeypatch):
     assert order[-1] == ("sess.actuate_roof", "roof", 0x01, frozenset({1}), None)
 
 
+def test_roof_late_press_is_refused_also_when_its_release_ended_an_earlier_move(monkeypatch):
+    """SAFETY (#592): the release can reach the daemon while an EARLIER move is still in flight (it
+    ended at a limit and is in its settle + 1402 read, its stop token still unset). That release
+    sets the old token; its own press, a few ms late, must still be refused like after a standalone STOP.
+
+    .. test:: A press just after a release that ended an earlier move never moves
+       :id: T_ROOF_LATE_PRESS_AFTER_MOVING_STOP
+       :links: R_ROOF_ACTUATE
+    """
+    order = []
+    s = _roof_server(monkeypatch, order)
+    s._sessions._session = _LiveRoofSess(order)
+
+    async def _run():
+        s._ble = asyncio.Lock()
+        s._sessions.attach(s._ble)
+        s._roof_stop = asyncio.Event()  # an earlier move still in flight (its settle)
+        await s.on_command("roof", "stop", None)  # the release: ends that move, lock-free
+        await s.on_command("roof", "open", None)  # its own press, a few ms late
+
+    asyncio.run(_run())
+    assert order == [], "the late press must not move"
+
+
 def test_roof_new_press_supersedes_a_pending_press(monkeypatch):
     """A new press stops an earlier press still waiting for the ``_ble`` lock: the earlier one never
     starts, only the new direction moves (kills a mutation that drops the supersede ``set()``).
@@ -2106,6 +2130,42 @@ def test_unpair_then_pair_another_unit_forgets_the_old_units_config(monkeypatch)
 
     with open(s._state_cache) as f:
         assert "lighting" not in json.load(f)["last"]
+
+
+def test_unpair_takes_the_daemon_off_the_old_unit(monkeypatch):
+    """#594: after Unpair the daemon must stop targeting the old unit: ``dev.addr`` falls back to
+    the unpaired placeholder (no poll connects to the removed bond) and the live session is
+    released.
+
+    .. test:: Unpair takes the daemon off the old unit
+       :id: T_SERVE_UNPAIR_CLEARS_TARGET
+       :links: R_SERVE_UNIT_CHANGE_FORGETS
+    """
+    s, _ = _unit_a_server(monkeypatch)
+    modes = []
+
+    async def fake_set_mode(action):
+        modes.append(action)
+
+    monkeypatch.setattr(s._sessions, "set_mode", fake_set_mode)
+    asyncio.run(s.pairing_command("reset", None))
+    assert not s.dev.paired
+    assert modes == ["disconnect"]
+
+
+def test_unpair_mid_flow_keeps_the_unit(monkeypatch):
+    """#602: Unpair while a flow runs is a no-op in the SM (EV_RESET outside bonded/error/idle);
+    the daemon must keep the unit's cached state and its target then.
+
+    .. test:: Unpair mid-flow changes nothing
+       :id: T_SERVE_UNPAIR_MID_FLOW_NOOP
+       :links: R_SERVE_UNIT_CHANGE_FORGETS
+    """
+    s, _ = _unit_a_server(monkeypatch)
+    s._pairing.snapshot = lambda: {"state": "scanning", "attempts": 0, "error": None, "address": None}
+    asyncio.run(s.pairing_command("reset", None))
+    assert s.dev.addr == "11:11:11:11:11:11"
+    assert s._last["lighting"]["WakeupTimestamp"] == 6 * 3600
 
 
 def test_bonding_a_different_unit_without_unpair_forgets_the_old_state(monkeypatch):

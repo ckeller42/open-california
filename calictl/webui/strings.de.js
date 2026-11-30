@@ -1027,7 +1027,7 @@ window.STRINGS_DE = {
   "Battery low — AUTO off": "Batterie schwach — AUTO aus",
   "Heater state not known": "Heizungszustand nicht bekannt",
   "AUTO is off": "AUTO ist aus",
-  "Stopping the heater": "Heizung wird gestoppt",
+  "Stopping the heater — waits for the link": "Heizung wird gestoppt — wartet auf die Verbindung",
   "The stop was not confirmed — check the heater": "Das Stoppen wurde nicht bestätigt — Heizung prüfen",
   "Heater fault {n}": "Heizungsfehler {n}",
 

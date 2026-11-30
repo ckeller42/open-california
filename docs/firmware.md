@@ -135,9 +135,9 @@ the QEMU image) — `firmware/components/cali_core/include/cali_console.h`:
 `STATE` mirrors calictl, not the link: after a boot with a stored bond the pairing state machine is
 `idle` (address = the bonded identity) before any link is up. Whether the session holds a
 connection is a separate matter the console does not report — the same split calictl's
-`/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey ends
-`WAITING_PASSKEY` only through the 60 s timeout, in the C port and in `calictl/pairing.py` alike
-(golden-vector parity).
+`/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey is a
+pairing failure (`EV_PAIR_FAIL`): it retries from a fresh scan at once, in the C port and in
+`calictl/pairing.py` alike (golden-vector parity).
 
 ## BLE session
 
@@ -456,7 +456,7 @@ Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from 
   `wifi_ok` key counts as joined.
 - **Hotspot close.** Once `ONLINE`, a hotspot that is still up closes 30000 ms later (the phone that
   did the setup gets to see the "connected as" answer first).
-- **Replacing credentials** (`wifi set` or a `POST /api/wifi` while online/retrying/mid-join,
+- **Replacing credentials** (`wifi set` or a `POST /api/wifi` while online/retrying/mid-join, or on the reopened hotspot (`SETUP_AP_RETRYING`, a saved network that is still unreachable),
   `R_FW_WIFI_ROLLBACK`): when the current credentials have joined (`joined_once` 1) the runner keeps
   them **in RAM** as the fallback and feeds `WEV_CREDS_REPLACE` (`CONNECTING` with `joined_once` 2 =
   `WIFI_REPLACING`: station down, hotspot up, join the new ones). If that join fails (`not_found`,
@@ -466,7 +466,7 @@ Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from 
   `last_error` = the replacement's reason, until the next `POST /api/wifi`/`wifi set`/forget. A
   replacement that joins drops the fallback; so does any IP, a forget and a setup-flow credential
   set. With no joined network to fall back to (first setup, a setup-flow join in progress, over the
-  setup hotspot) it is a setup-flow join: a typo clears the new credentials and stays in setup.
+  plain `SETUP_AP` hotspot) it is a setup-flow join: a typo clears the new credentials and stays in setup.
   **RAM, not kv:** a reboot during the one replacement join (at most the 30 s timeout) boots the
   new, unjoined credentials as a setup-flow join, and a failure then clears them, so the old network
   is lost. This is accepted over keeping a second PSK copy in flash. The fallback's passphrase is
@@ -1445,7 +1445,9 @@ link to the camping mode screen (the card never switches camping mode on), *Choo
 that opens the thermometer sheet, *Stop the timer first*, or the plain text for `IGNITION`, `FAULT` and
 `NOT_INSTALLED`. In mode `WAITING` the card shows the panel step and the time left of the night wait
 (`wait_left_s`). Switching AUTO off sends `{"mode":"OFF"}` without `rev` and without a confirmation, so a
-change made elsewhere never blocks the stop.
+change made elsewhere never blocks the stop. In mode `STOPPING` the stop is already held and goes out
+once the link is back: the switch shows AUTO off with the line *Stopping the heater — waits for the
+link*, and a tap is an AUTO request with the same confirmation as from `OFF`.
 
 ### Time to target
 

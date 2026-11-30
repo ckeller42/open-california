@@ -293,7 +293,11 @@ def test_successful_replacement_keeps_the_new_network():
 def test_replace_from_retrying_or_mid_replacement():
     """A joined network that is retrying (or still joining) is a valid fallback too; a replacement
     of a replacement stays REPLACING (the runner keeps the first, joined network as the fallback)."""
-    for start in ([W.WIFI_RETRYING, 0, 1, 4000, 10000, 17000], [W.WIFI_CONNECTING, 1, W.REPLACING, 0, 0, 0]):
+    for start in (
+        [W.WIFI_RETRYING, 0, 1, 4000, 10000, 17000],
+        [W.WIFI_SETUP_AP_RETRYING, 1, 1, MAX, 10000, 370000],  # #598: the reopened hotspot
+        [W.WIFI_CONNECTING, 1, W.REPLACING, 0, 0, 0],
+    ):
         assert run(start, (W.WEV_CREDS_REPLACE, 0)) == [
             ([W.WIFI_CONNECTING, 1, W.REPLACING, 0, 0, 0], REPLACE_ACTS)
         ], start
@@ -306,7 +310,6 @@ def test_replace_without_a_joined_network_is_a_noop():
         [W.WIFI_UNPROVISIONED, 0, 0, 0, 0, 0],
         [W.WIFI_SETUP_AP, 1, 0, 0, 0, 0],
         [W.WIFI_CONNECTING, 1, 0, 0, 0, 0],
-        [W.WIFI_SETUP_AP_RETRYING, 1, 1, MAX, 10000, 370000],
     ):
         assert run(start, (W.WEV_CREDS_REPLACE, 0)) == [(start, [])], start
 

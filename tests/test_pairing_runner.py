@@ -290,16 +290,48 @@ def test_reset_clears_stale_address():
     assert snap["address"] is None
 
 
-def test_cancel_clears_stale_address():
+def test_a_stale_cancel_keeps_the_bond():
+    """#599: like the ESP (web.c), only a running flow takes a cancel. A stale cancel (a second
+    tab) must not turn a bonded wizard into "idle, no address"."""
+
     async def _run():
         t = FakeTransport(bond_address="AA:BB:CC:DD:EE:FF")
         r = PairingRunner(t)
         await _drive_happy_path(r)  # -> BONDED, address set
+        n = len(t.calls)
         await r.cancel()
-        return r.snapshot()
+        return r.snapshot(), t.calls[n:]
 
-    snap = asyncio.run(_run())
-    assert snap["address"] is None
+    snap, calls = asyncio.run(_run())
+    assert snap["state"] == "bonded" and snap["address"] == "AA:BB:CC:DD:EE:FF"
+    assert calls == []
+
+
+def test_a_stale_cancel_keeps_an_error():
+    async def _run():
+        r = PairingRunner(FakeTransport())
+        r._ps = pairing.PairingState(pairing.ERROR, 3, pairing.ERR_PAIR)
+        await r.cancel()
+        return r.state
+
+    assert asyncio.run(_run()) == pairing.PairingState(pairing.ERROR, 3, pairing.ERR_PAIR)
+
+
+def test_a_failed_remove_bond_does_not_finish_the_reset():
+    """#594: like runner.c, EV_RESET_DONE only follows a remove_bond that worked; a failure stays
+    RESETTING until its timeout, so the daemon does not drop a bond that still exists."""
+
+    async def _run():
+        t = FakeTransport()
+        t.raise_on.add("remove_bond")
+        r = PairingRunner(t)
+        await _drive_happy_path(r)  # -> BONDED
+        await r.reset()
+        return r.state, r.snapshot()
+
+    state, snap = asyncio.run(_run())
+    assert state.st == pairing.RESETTING
+    assert snap["address"] == "AA:BB:CC:DD:EE:FF"  # the bond still exists: the UI keeps Unpair
 
 
 def test_on_bonded_callback_fires_with_the_persisted_address():

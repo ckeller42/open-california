@@ -148,7 +148,15 @@ struct PairingGuide: Equatable {
 
     /// Cancel on a waiting step, or close an outcome: back to the collapsed line when paired, else
     /// to step 1.
-    mutating func cancel() { step = paired ? .collapsed : .openPanel }
+    ///
+    /// - Returns: true when the step was waiting (search, connect, passcode): the caller then has
+    ///   the transport end its scan or link (`CamperStore.cancelPairing`).
+    @discardableResult
+    mutating func cancel() -> Bool {
+        let waiting = step.isWaiting
+        step = paired ? .collapsed : .openPanel
+        return waiting
+    }
 }
 
 /// The Setup tab's pairing card: the guide's current step with its words and buttons. VoiceOver
@@ -463,10 +471,8 @@ struct PairingGuideView: View {
     }
 
     private func cancel() {
-        let pairing = guide.step == .connecting || guide.step == .typeCode
         gen += 1
-        guide.cancel()
-        if pairing { Task { await store.cancelPairing() } }
+        if guide.cancel() { Task { await store.cancelPairing() } }
     }
 }
 

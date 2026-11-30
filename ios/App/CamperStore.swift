@@ -253,7 +253,8 @@ final class CamperStore {
         notifyAlerts()
     }
 
-    /// Posts a local notification for each alert that just appeared (never again while it stays). The
+    /// Posts a local notification for each alert that just appeared (never again while it stays) and
+    /// withdraws the one of each alert that cleared. The
     /// last set is tracked whether or not the switch is on, so turning it on does not replay alerts
     /// already active.
     ///
@@ -261,7 +262,21 @@ final class CamperStore {
     private func notifyAlerts() {
         let alerts = UnitAlertMonitor.alerts(self)
         if alertsEnabled() { alertNotifier?.post(UnitAlertMonitor.rising(from: lastAlertIDs, to: alerts)) }
-        lastAlertIDs = Set(alerts.map(\.id))
+        let now = Set(alerts.map(\.id))
+        // An alert clears only when a frame of its own function, read on this link, says so: the
+        // first update after a relaunch is partial (energy is read after the vehicle frame), and an
+        // unread function's alerts stay in the set, neither withdrawn nor posted again.
+        let unread = lastAlertIDs.filter { !state.liveFunctions.contains(Self.function(ofAlert: $0)) }
+        // Withdrawn whether or not the switch is on: one posted before it went off may still show.
+        let cleared = lastAlertIDs.subtracting(now).subtracting(unread)
+        if !cleared.isEmpty { alertNotifier?.withdraw(Array(cleared)) }
+        lastAlertIDs = now.union(unread)
+    }
+
+    /// The unit function an alert id (`"energy:<flag>"`, `"heater:<v>"`, ...) comes from.
+    private static func function(ofAlert id: String) -> String {
+        let prefix = String(id.prefix { $0 != ":" })
+        return prefix == "heater" ? "airheater" : prefix
     }
 
     /// One connect attempt and its outcome; it waits out the unit's reconnect cooldown first. No

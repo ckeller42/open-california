@@ -282,7 +282,10 @@ BlueZ transport ({py:class}`calictl.pairing_bluez.BluezTransport`):
   radio, no budget left) is `EV_CONNECT_FAIL` with the bond **and** `pairing.json` kept.
 * `EV_CONNECT_FAIL` and `EV_PAIR_FAIL` retry from a fresh scan, up to 3 attempts in all,
   then ERROR `connect_failed` / `pairing_failed`. Any state timeout leads to ERROR
-  `timeout`. `cancel` returns to IDLE.
+  `timeout`. `cancel` returns a running flow to IDLE; in idle, bonded, error or resetting
+  it changes nothing (a stale cancel from a second tab never drops a bond, like the ESP).
+  A link drop while waiting for the passkey (`Pair()` fails) is `EV_PAIR_FAIL` there too: it
+  retries at once, it does not wait for the 60 s timeout.
 * PAIRING (15 s): `Device1.Pair()` → WAITING_PASSKEY (60 s) until the user types the 6-digit
   passkey the unit displays → VERIFYING (10 s): `1001` + `1004` must read, and at least one
   readable char → BONDED: cache the identity address in `pairing.json` (mode 0600) and
@@ -852,9 +855,14 @@ screen:
   disconnects. A live session stays up.
 * **Release** is lock-free: it sets `stop_event`. Each press gets a fresh stop token
   **before** it waits for the `_ble` lock, so a release that arrives while the press still
-  queues behind a poll or another write cancels the move before it starts. A new press stops an
-  earlier one. The interval wait is interruptible, so STOP follows a release at once. A
-  cancelled move (shutdown) still attempts STOP.
+  queues behind a poll or another write cancels the move before it starts. That holds only for a
+  press that has already reached the daemon. The web UI sends STOP out of band, but a press goes
+  through its single-flight command queue; a press that waits there behind another command and is
+  released before it leaves is dropped and never sent. Any STOP, also one that ends a move
+  still in flight, starts the `ROOF_RELEASE_GUARD_S` (0.25 s) window in which a late press is
+  refused. A new press stops an earlier one. The interval wait is interruptible, so STOP follows a
+  release at once. A cancelled move (shutdown) still attempts STOP. A hidden tab or a left roof
+  page ends the hold in the web UI too: it sends STOP and posts `leave`.
 * A **standalone STOP** (nothing in flight) is a zero-length roof move: on the view's stream
   (already STOP), or over the live session, or else an own connection with the heartbeat on,
   one STOP with a live counter. It never waits `ARM_DELAY_S`. The web UI ignores a move press
@@ -1281,7 +1289,7 @@ CoreS3) or from the web wizard (`/api/pairing`), by the platform-free C twin of 
   prints a `STATE` line with the identity address.
 * A failed connect or pairing retries from a fresh scan, up to the state machine's attempt
   limit, then ERROR. Every state has the same timeouts as `calictl.pairing`. As on the Pi, a
-  link drop while waiting for the passkey does not end the wait, the 60 s timeout does.
+  link drop while waiting for the passkey is a pairing failure: it retries at once.
 * The bond itself is persisted by NimBLE's store callbacks into the platform key-value store
   (NVS on the chip). The runner's persist step has nothing left to do.
 * **Bonded session** (`cali_session`): the `1003` heartbeat starts at once and then runs for
