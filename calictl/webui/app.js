@@ -1527,7 +1527,12 @@ async function processQueue() {
   /** @type {Record<string, any>} */
   const body = { function: inflight.fn, what: inflight.what, value: inflight.value, confirm: true };
   const until = Date.now() + CMD_LINK_WAIT_MS;
+  let dropped = false;
   for (;;) {
+    // SAFETY (#592): a roof move leaves only while its button is still held. A press queued behind
+    // another command and released meanwhile already sent its STOP out of band; sending the press
+    // after that STOP would drive the roof with no finger on the button.
+    if (inflight.fn === "roof" && inflight.what !== "stop" && roofHold !== inflight.what) { dropped = true; res = { ok: false }; break; }
     // the wall clock at each try: a retry can cross the wake-up time the first try saw
     if (inflight.fn === "lighting" && inflight.what === "wakeup") body.local_now = localNow();
     try {
@@ -1549,7 +1554,8 @@ async function processQueue() {
   const done = inflight;
   inflight = null;
   const expected = satellite() ? expectedState(done) : null;
-  if (res && res.note) toast(res.note, res.ok ? "ok" : "warn");   // the remote hub's word (hub.js)
+  if (dropped) { /* released before it left: nothing was sent, nothing to report */ }
+  else if (res && res.note) toast(res.note, res.ok ? "ok" : "warn");   // the remote hub's word (hub.js)
   else if (res && res.ok && res.refused) toast(res.refused, "warn");   // physical precondition not met
   else if (res && res.ok && res.applied === true) toast("✓ Applied", "ok");
   // The ESP satellite has no readback (applied is always null): confirm from the unit's own state.
@@ -1935,9 +1941,17 @@ let pairingFetched = false;            // the one-off load-time fetch (refreshSt
 /** @type {ReturnType<typeof setInterval>|null} */
 let pairingTimer = null;
 
+/** Bumped when a POST /api/pairing starts and when it answers: a GET sent before is stale (#595). */
+let pairingGen = 0;
+/** @returns {Promise<boolean>} false: the answer was stale (a POST ran meanwhile) and is dropped */
 async function pairingFetch() {
-  try { PAIRING = await api("/api/pairing"); } catch (e) { /* transient -- keep the last snapshot */ }
+  const gen = pairingGen;
+  let snap = null;
+  try { snap = await api("/api/pairing"); } catch (e) { /* transient -- keep the last snapshot */ }
+  if (gen !== pairingGen) return false;
+  if (snap) PAIRING = snap;
   if (PAIRING && PAIRING.state === "waiting_passkey") pairingCodeSeen = true;
+  return true;
 }
 /** This flow reached the code step: a later "timeout" is the code wait, not "no vehicle found". */
 let pairingCodeSeen = false;
@@ -1946,6 +1960,10 @@ let pairingCodeSeen = false;
 // acts (Start/Retry/reset). Polling every 1 s forever after that would just be a background
 // fetch loop running even once the user has navigated away.
 const PAIRING_TERMINAL_STATES = new Set(["bonded", "error", "idle"]);
+
+/** Unpair is offered only with a bond to lose and no flow running: the pairing SM takes a reset only in
+ * idle, error or bonded (pairing.py step, pairing_sm.c) — mid-flow it would do nothing (#602). */
+const canUnpair = () => !!PAIRING && PAIRING_TERMINAL_STATES.has(PAIRING.state) && (PAIRING.state === "bonded" || !!PAIRING.address);
 
 let pairingPolling = false;   // a wizard poll is on the wire (one at a time, like refreshState)
 
@@ -1956,7 +1974,9 @@ function startPairingPoll() {
     // behind a stalled one (WebKit would; Chromium/Firefox hold same-URL GETs themselves).
     if (pairingPolling) return;
     pairingPolling = true;
-    try { await pairingFetch(); } finally { pairingPolling = false; }
+    let fresh = false;
+    try { fresh = await pairingFetch(); } finally { pairingPolling = false; }
+    if (!fresh) return;   // a POST answered meanwhile: its snapshot stands, the next tick asks again
     const ae = document.activeElement;
     // don't clobber the user mid-type (the field is focused on entry), but leave a step that has ended
     if (!(ae && ae.id === "pairing-passkey" && PAIRING && PAIRING.state === "waiting_passkey")) {
@@ -2017,12 +2037,12 @@ const SAT_PAIRING_ERROR_HINT = {
  */
 async function pairingAction(action, value, confirmFlag) {
   if (pairingBusy) return;   // one POST per tap: the card's buttons are disabled while it runs
-  if (action === "start" || action === "reset") { pairingCodeSeen = false; startPairingPoll(); }  // re-arm: a new flow begins
+  if (action === "start" || action === "reset") pairingCodeSeen = false;   // a new flow begins
   /** @type {Record<string, any>} */
   const body = { action };
   if (value !== undefined) body.value = value;
   if (confirmFlag) body.confirm = true;
-  pairingBusy = true; pairingReqError = "";
+  pairingBusy = true; pairingReqError = ""; pairingGen++;
   render();
   let res = null;
   try {
@@ -2030,12 +2050,14 @@ async function pairingAction(action, value, confirmFlag) {
     res = await api("/api/pairing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
                                       signal: AbortSignal.timeout(35000) });
   } catch (e) { /* res stays null */ }
-  pairingBusy = false;
+  pairingBusy = false; pairingGen++;
   if (res && res.state) PAIRING = res;              // a real snapshot -> adopt it
   // never a raw error enum: known request errors get their own text, anything else the generic one.
   // A row in the card, not a toast: it stays until the next request.
   else pairingReqError = PAIRING_REQUEST_ERROR_MSG[(res && res.error) || ""] || "Pairing request failed";
   if (PAIRING && PAIRING.state === "waiting_passkey") pairingCodeSeen = true;
+  // a flow in progress is polled, whatever a poll that was on the wire meanwhile did (#595)
+  if (PAIRING && !PAIRING_TERMINAL_STATES.has(PAIRING.state)) startPairingPoll();
   render();
 }
 
@@ -2244,9 +2266,9 @@ function pairingCard() {
     btns.appendChild(retryBtn);
     card.appendChild(btns);
   }
-  // Unpair: available whenever a bond exists to lose, on top of whatever step is showing above
+  // Unpair: available whenever a bond exists to lose and no flow runs, on top of the step above
   // (e.g. still visible next to an "error" from a re-pair attempt on an already-bonded unit).
-  if (p.state !== "resetting" && (p.state === "bonded" || p.address)) {
+  if (canUnpair()) {
     const rbtns = document.createElement("div"); rbtns.className = "btnrow";
     const resetBtn = document.createElement("button"); resetBtn.type = "button"; resetBtn.className = "btn";
     resetBtn.textContent = /** @type {string} */ (t("Unpair…"));
@@ -2403,8 +2425,9 @@ function renderDeviceStatus() {
     unit.appendChild(sumRow(/** @type {string} */ (t("Unit firmware")),
       tf("amb {amb} · comm {comm}", { amb: fw.amb_sw_version ?? "?", comm: fw.comm_version ?? "?" })));
   // the same handlers + confirm as the wizard; only the one that applies
-  dsButtons(unit, addr ? [[/** @type {string} */ (t("Unpair…")), () => unpair(), "danger"]]
-    : [[/** @type {string} */ (t("Pair…")), () => openPairingWizard()]]);
+  // mid-flow with a bond (a re-pair): neither applies — the wizard on Home runs the flow
+  dsButtons(unit, canUnpair() ? [[/** @type {string} */ (t("Unpair…")), () => unpair(), "danger"]]
+    : addr ? [] : [[/** @type {string} */ (t("Pair…")), () => openPairingWizard()]]);
 
   const sat = m.sat;
   if (sat) {   // the ESP satellite (its link to the unit is the Camper unit's Connection above)
@@ -3195,9 +3218,12 @@ async function satOta(body) {
 }
 
 // --- the WiFi box's join (first setup over the hotspot; Change network… online, PR D) -------------
-/** @type {{ssid: string, polls: number, left: boolean, away: boolean}|null} a join being watched
- * (away: seen off station or unreachable since the POST) */
+/** @type {{ssid: string, polls: number, left: boolean, away: boolean, until: number}|null} a join being
+ * watched (away: seen off station or unreachable since the POST; until: when the watch gives up) */
 let joining = null;
+// The watch's bound (#600): a wrong password is back on the old network within a minute; a satellite
+// that joined the new network (or opened its hotspot) never answers at this address again.
+const JOIN_WATCH_MS = 120000;
 /** @type {SatWifi|null} the last polled device.wifi */
 let satWifi = null;
 let wifiOpen = false, formShown = false;
@@ -3323,7 +3349,7 @@ async function satJoin(ssid, psk, hotspot) {
     sqInput("psk").value = "";
     msg.className = "note";
     msg.textContent = tf("Connecting to {ssid}…", { ssid: ssid });
-    joining = { ssid: ssid, polls: 0, left: false, away: hotspot };
+    joining = { ssid: ssid, polls: 0, left: false, away: hotspot, until: Date.now() + JOIN_WATCH_MS };
     if (hotspot) joinedHere = true;
     setTimeout(satWatchJoin, NET_PAGE_POLL_MS);
   } catch (e) {
@@ -3364,6 +3390,11 @@ async function satWatchJoin() {
       joining = null;
     }
   } catch (e) { j.away = true; }   // gone (it left the network): keep watching
+  if (joining === j && Date.now() >= j.until) {   // never back here: the Switching panel says what next
+    msg.className = "warn";
+    msg.textContent = T("No answer from the satellite.");
+    joining = null;
+  }
   if (joining === j) setTimeout(satWatchJoin, NET_PAGE_POLL_MS);
   else satUpdate();
 }
@@ -4566,7 +4597,7 @@ const THERMO_REASON = {
   BATTERY_LOW: "Battery low — AUTO off",
   HEATER_UNKNOWN: "Heater state not known",
   USER_OFF: "AUTO is off",
-  STOPPING: "Stopping the heater",
+  STOPPING: "Stopping the heater — waits for the link",
   STOP_DROPPED: "The stop was not confirmed — check the heater",
 };
 
@@ -4804,10 +4835,13 @@ function thermostatCard() {
   const sw = document.createElement("button");
   sw.className = "switch";
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", /** @type {string} */ (t("AUTO")));
-  sw.setAttribute("aria-checked", st.mode === "OFF" ? "false" : "true");
-  sw.disabled = readOnly() || !!blocked || (st.mode === "OFF" && thermoBusy > 0);
+  // STOPPING: the stop is already held and goes out once the link is back (#601), so the switch shows
+  // AUTO off and a tap is an AUTO request, as from OFF (the firmware takes it over the held stop)
+  const autoOff = st.mode === "OFF" || st.mode === "STOPPING";
+  sw.setAttribute("aria-checked", autoOff ? "false" : "true");
+  sw.disabled = readOnly() || !!blocked || (autoOff && thermoBusy > 0);
   sw.onclick = () => {
-    if (st.mode === "OFF") {
+    if (autoOff) {
       if (thermoBusy > 0) return;
       if (!confirm(thermoConfirmText(th))) return;
       // enable in the same POST only while the feature is off: a failed enable write turns it off again server-side
@@ -4974,7 +5008,7 @@ function roofViewPost(action) {
 }
 function roofViewSync() {
   const on = view === "roof" && isCalictl() && !readOnly() && document.visibilityState === "visible";
-  if (!on) roofArmed = false;
+  if (!on) { roofArmed = false; roofRelease(); }   // a hidden tab or a left page ends a held move here too (#605)
   if (on && Date.now() - roofViewAt >= ROOF_VIEW_REFRESH_MS) {
     roofViewAt = Date.now();
     roofViewPost("view");

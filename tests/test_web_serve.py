@@ -983,6 +983,30 @@ def test_roof_press_arriving_after_its_own_release_never_moves(monkeypatch):
     assert order[-1] == ("sess.actuate_roof", "roof", 0x01, frozenset({1}), None)
 
 
+def test_roof_late_press_is_refused_also_when_its_release_ended_an_earlier_move(monkeypatch):
+    """SAFETY (#592): the release can reach the daemon while an EARLIER move is still in flight (it
+    ended at a limit and is in its settle + 1402 read, its stop token still unset). That release
+    sets the old token; its own press, a few ms late, must still be refused like after a standalone STOP.
+
+    .. test:: A press just after a release that ended an earlier move never moves
+       :id: T_ROOF_LATE_PRESS_AFTER_MOVING_STOP
+       :links: R_ROOF_ACTUATE
+    """
+    order = []
+    s = _roof_server(monkeypatch, order)
+    s._sessions._session = _LiveRoofSess(order)
+
+    async def _run():
+        s._ble = asyncio.Lock()
+        s._sessions.attach(s._ble)
+        s._roof_stop = asyncio.Event()  # an earlier move still in flight (its settle)
+        await s.on_command("roof", "stop", None)  # the release: ends that move, lock-free
+        await s.on_command("roof", "open", None)  # its own press, a few ms late
+
+    asyncio.run(_run())
+    assert order == [], "the late press must not move"
+
+
 def test_roof_new_press_supersedes_a_pending_press(monkeypatch):
     """A new press stops an earlier press still waiting for the ``_ble`` lock: the earlier one never
     starts, only the new direction moves (kills a mutation that drops the supersede ``set()``).
