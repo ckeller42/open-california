@@ -109,7 +109,7 @@ type the 6-digit passkey from the camper screen into the iOS pairing dialog. On 
 guides the user to *Settings → Bluetooth → Forget This Device* and back. An iPhone that is already
 paired with the camper (for example through the vendor app) needs no new pairing; both apps share
 the bond. The real camper always asks for a passkey when it pairs; a pairing prompt without a code
-is not the camper and is cancelled.
+is not the camper and is cancelled. *Cancel* during the search stops the scan at once, so a new search can start right away.
 (iOS runs the pairing and owns the bond; an app cannot delete a bond itself.)
 *Forget this camper unit…* on the Setup tab clears only the app's own data (the unit, its last values and the link) and shows the same Settings steps, because iOS removes the bond only in *Settings → Bluetooth*; pairing again with the same unit then ends as already paired.
 ```
@@ -154,7 +154,8 @@ itself when it comes back.
 When the user turns on unit alerts in Setup, the app posts a local notification the first time the
 camper unit reports a problem — an energy or battery fault, a fresh- or waste-water alert, a cooler
 fault, or an air-heater error — with the text the function's own screen shows. Each alert posts once
-when it appears and not again while it stays; an alert that clears and returns posts again. The app
+when it appears and not again while it stays; when it clears, the app removes its notification
+(delivered or pending); an alert that clears and returns posts again. The app
 asks for notification permission when the switch goes on and returns the switch to off if permission
 is refused. In the background the notification rides the Bluetooth link the app holds while camping
 mode is on (see R_IOS_BACKGROUND_LINK). The app invents no alert of its own, so there is no
