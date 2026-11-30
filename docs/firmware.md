@@ -1445,7 +1445,9 @@ link to the camping mode screen (the card never switches camping mode on), *Choo
 that opens the thermometer sheet, *Stop the timer first*, or the plain text for `IGNITION`, `FAULT` and
 `NOT_INSTALLED`. In mode `WAITING` the card shows the panel step and the time left of the night wait
 (`wait_left_s`). Switching AUTO off sends `{"mode":"OFF"}` without `rev` and without a confirmation, so a
-change made elsewhere never blocks the stop.
+change made elsewhere never blocks the stop. In mode `STOPPING` the stop is already held and goes out
+once the link is back: the switch shows AUTO off with the line *Stopping the heater — waits for the
+link*, and a tap is an AUTO request with the same confirmation as from `OFF`.
 
 ### Time to target
 

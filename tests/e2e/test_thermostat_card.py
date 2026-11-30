@@ -665,3 +665,35 @@ def test_eta_line_hidden_on_old_data(stub, error_gated_page):
         expect(_card(pg).locator(".thermo-eta")).to_have_count(0)
     finally:
         cm.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize(
+    "lang,want",
+    [
+        ("en", "Stopping the heater — waits for the link"),
+        ("de", "Heizung wird gestoppt — wartet auf die Verbindung"),
+    ],
+)
+def test_stopping_shows_the_held_stop_and_a_tap_asks_for_auto(stub, error_gated_page, lang, want):
+    """#601: in STOPPING the owner's stop is already held (it goes out once the link is back). The
+    switch shows AUTO off with the line that the stop waits; a tap is an AUTO request with the usual
+    confirm, never a second OFF that changes nothing.
+
+    .. test:: In STOPPING the AUTO switch shows off and a tap sends AUTO after the confirm
+       :id: T_THERMOSTAT_CARD_STOPPING
+       :links: R_FW_THERMOSTAT_API
+    """
+    _enable(stub, mode="STOPPING", reason="STOPPING")
+    stub.fixtures["satellite"]["/api/thermostat"].update(mode="STOPPING")
+    cm, pg = _open(stub, error_gated_page, lang)
+    try:
+        seen = []
+        pg.on("dialog", lambda d: (seen.append(d.message), d.accept()))
+        sw = _card(pg).get_by_role("switch", name="AUTO")
+        expect(sw).to_have_attribute("aria-checked", "false")
+        expect(_card(pg).locator(".thermo-line")).to_have_text(want)
+        sw.click()
+        assert _posted(stub, pg) == [{"mode": "AUTO", "confirm": True, "rev": 1}]
+        assert len(seen) == 1
+    finally:
+        cm.__exit__(None, None, None)

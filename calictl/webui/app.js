@@ -4597,7 +4597,7 @@ const THERMO_REASON = {
   BATTERY_LOW: "Battery low — AUTO off",
   HEATER_UNKNOWN: "Heater state not known",
   USER_OFF: "AUTO is off",
-  STOPPING: "Stopping the heater",
+  STOPPING: "Stopping the heater — waits for the link",
   STOP_DROPPED: "The stop was not confirmed — check the heater",
 };
 
@@ -4835,10 +4835,13 @@ function thermostatCard() {
   const sw = document.createElement("button");
   sw.className = "switch";
   sw.setAttribute("role", "switch"); sw.setAttribute("aria-label", /** @type {string} */ (t("AUTO")));
-  sw.setAttribute("aria-checked", st.mode === "OFF" ? "false" : "true");
-  sw.disabled = readOnly() || !!blocked || (st.mode === "OFF" && thermoBusy > 0);
+  // STOPPING: the stop is already held and goes out once the link is back (#601), so the switch shows
+  // AUTO off and a tap is an AUTO request, as from OFF (the firmware takes it over the held stop)
+  const autoOff = st.mode === "OFF" || st.mode === "STOPPING";
+  sw.setAttribute("aria-checked", autoOff ? "false" : "true");
+  sw.disabled = readOnly() || !!blocked || (autoOff && thermoBusy > 0);
   sw.onclick = () => {
-    if (st.mode === "OFF") {
+    if (autoOff) {
       if (thermoBusy > 0) return;
       if (!confirm(thermoConfirmText(th))) return;
       // enable in the same POST only while the feature is off: a failed enable write turns it off again server-side
