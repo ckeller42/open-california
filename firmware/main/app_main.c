@@ -231,7 +231,7 @@ static int cpu_pct(cpu_win_t *w);
 static void diag_tick(uint64_t now) {
     static const char *const TASKS[][2] = {{"nimble_host", "owner"}, {"cali_core", "owner"}, {"cali_sd", "sd"},
                                            {"taskLVGL", "display"}, {"cali_ota", "ota"}, {"cali_console", "console"},
-                                           {"tiT", "lwip"}, {"cali_lora", "lora"}, {"cali_lora_rx", "lora_rx"}};
+                                           {"tcpip", "lwip"}, {"cali_lora", "lora"}, {"cali_lora_rx", "lora_rx"}};
     static cpu_win_t win = {0, 0, -1};
     cali_diag_health_t h = {0};
     if (!s_boot_logged)
