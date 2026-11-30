@@ -117,24 +117,37 @@ matches gives the state:
 The session state has five modes. The mode is not stored: after a boot it is `OFF`, or `STOPPING`
 when a stop waited before the boot ([A stop that waits](#a-stop-that-waits)).
 
+````{spec} Thermostat modes
+:id: S_FW_THERMOSTAT_STATES
+:links: R_FW_THERMOSTAT_DECIDE, R_FW_THERMOSTAT_RUN, R_FW_THERMOSTAT_API
+
 ```mermaid
 stateDiagram-v2
     [*] --> OFF
-    OFF --> AUTO: AUTO request, checks pass (START, ADOPT_RUN, ADOPT_CONTINUOUS, AUTO_RESUMED)
-    OFF --> WAITING: AUTO request with night, heater not continuous
+    [*] --> STOPPING: boot with a stored stop th_stop, also with the feature off (R_FW_THERMOSTAT_RUN)
+    [*] --> RESUME: boot with th_auto = 1 (R_FW_THERMOSTAT_RUN)
+    RESUME --> AUTO: heater heating, checks pass (AUTO_RESUMED)
+    RESUME --> WAITING: heater heating, night, not continuous (AUTO_RESUMED)
+    RESUME --> OFF: 10 min without inputs (resume dropped)
+    RESUME --> OFF: heater known and off, or an owner request (resume dropped)
+    OFF --> AUTO: AUTO request, checks pass, no safety stop held (START, ADOPT_RUN, ADOPT_CONTINUOUS)
+    OFF --> WAITING: AUTO request with night, heater not continuous, no safety stop held
     WAITING --> AUTO: continuous heating held night_confirm_ms (ADOPT_CONTINUOUS)
-    WAITING --> OFF: NIGHT_WAIT_ENDED, fault, owner OFF with stop sent
+    WAITING --> OFF: NIGHT_WAIT_ENDED, fault, owner OFF with link and fresh heater
     WAITING --> STOPPING: owner OFF, link down or heater stale
     AUTO --> DEGRADED: no valid thermometer (REFERENCE_LOST)
     DEGRADED --> AUTO: a valid thermometer again (AUTO_ON, BACKUP_SELECTED, REFERENCE_SELECTED)
-    AUTO --> OFF: AUTO ends, or a stop is sent
-    DEGRADED --> OFF: AUTO ends, or a stop is sent
-    AUTO --> STOPPING: stop due, link down
-    DEGRADED --> STOPPING: stop due, link down
+    AUTO --> OFF: run ended, fault, foreign change, or a stop sent
+    DEGRADED --> OFF: run ended, fault, foreign change, or a stop sent
+    AUTO --> STOPPING: owner OFF with link down or heater stale, safety stop with link down
+    DEGRADED --> STOPPING: owner OFF with link down or heater stale, safety stop with link down
     STOPPING --> OFF: link and fresh heater (stop sent, STOP_DROPPED, RUN_ENDED)
-    STOPPING --> AUTO: owner AUTO, the held stop is the owner's own
-    STOPPING --> WAITING: owner AUTO with night, the held stop is the owner's own
+    STOPPING --> AUTO: owner AUTO waits for the link and a fresh heater, checks pass, replaces the owner's stop (th_stop erased)
+    STOPPING --> WAITING: owner AUTO waits for the link, checks pass, night, heater not continuous
+    STOPPING --> OFF: owner AUTO waits, an entry check fails (AUTO_REFUSED_*), the owner's stop goes out at the next step
+    STOPPING --> STOPPING: AUTO request while a safety stop is held, owner OFF (the stop already waits, it ends an AUTO that waits)
 ```
+````
 
 | Mode | Meaning |
 |---|---|
@@ -153,7 +166,10 @@ that stopped meanwhile gives `RUN_ENDED` or `CONTINUOUS_ENDED`; a heater that ch
 
 While a safety stop (`OVERHEAT`, `TARGET_EXCEEDED_AT_MIN_LEVEL`, `BATTERY_LOW`, `DISABLED`) is
 pending or waits in `STOPPING`, an AUTO request gets `STOPPING` and does nothing. A valid AUTO
-request drops the owner's own stop (`USER_OFF`): the last request of the owner wins.
+request drops the owner's own stop (`USER_OFF`) while the mode is `OFF` with that stop pending, or
+in `STOPPING` after the AUTO request has waited for the link ([A stop that waits](#a-stop-that-waits)).
+`RESUME` is not a mode of its own: it is `OFF` with the resume after a boot waiting
+(`thermostat_run.c`, at most 10 min). A stop stored in `th_stop` boots to `STOPPING` and no resume runs.
 
 ### A stop that waits
 

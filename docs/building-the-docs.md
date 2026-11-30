@@ -59,6 +59,36 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   `phone-setup/`, the ESP display frames — live in `main`). The coverage badge JSON lives on the
   `badges` branch the same way.
 
+`````{spec} The docs build and its deploy
+:id: S_DOCS_BUILD_SEQ
+:links: R_DIAGRAMS_LINKED
+
+```mermaid
+sequenceDiagram
+participant GH as GitHub
+participant J as docs job (PR) or docs.yml build (main)
+participant S as docs/build_site.sh
+participant P as GitHub Pages
+GH->>J: pull_request, or a push to main on the docs and code paths
+J->>J: pip install -r docs/requirements.txt, apt install doxygen
+J->>J: PR only: tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+J->>S: sh docs/build_site.sh docs/_build/html
+S->>S: doxygen firmware/Doxyfile (the C API XML for Breathe)
+S->>S: python -m tools.swift_needs (ios-needs.json)
+S->>S: sphinx -b html -W docs (the product docs)
+S->>S: sphinx -b html -W -t evidence docs (the lab notes)
+S->>S: copy the evidence build into business-logic/
+alt main
+  J->>P: upload-pages-artifact, then the deploy job: deploy-pages
+else pull request
+  J-->>GH: pass or fail only, nothing is published
+end
+```
+`````
+
+Source: `docs/build_site.sh`, `.github/workflows/ci.yml` job `docs`, `.github/workflows/docs.yml`
+jobs `build` and `deploy`.
+
 ## Glossary
 
 `docs/glossary.md` is the only glossary: a MyST ```` ```{glossary} ```` fence with `:sorted:`.
@@ -95,6 +125,39 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   ```` ```{eval-rst} ```` blocks) so its needs are collected.
 - `needs_id_required = True` — every need must have an explicit ID.
 - Verify a trace resolved: `needs.json` → the req's `links_back` lists its test.
+
+## Diagrams and requirements
+
+Every Mermaid diagram of a product page sits in a `spec` need with `:links:` to the `R_` ids it
+shows, so each requirement page lists its diagrams as backlinks. Wrap the fence in a longer one,
+and name the requirement ids at the step or transition they cover:
+
+`````markdown
+````{spec} OTA update states
+:id: S_FW_OTA_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+    IDLE --> CHECKING: check or install (R_FW_OTA)
+```
+````
+`````
+
+Name the need `S_<AREA>_<THING>_SEQ`, `_STATES` or `_FLOW`. Never invent an `R_` id silently: a diagram
+that shows behaviour no requirement covers waits for its requirement, or the author proposes a new
+id visibly (a sentence under it: "Proposed with the diagram work; needs owner review.") and lists it
+in the PR description for the owner. `sphinx -W` fails on a
+link to an unknown id. The lab notes in `docs/business-logic/` are out of scope: the evidence
+build has no requirements to link.
+
+`tools/check_diagram_reqs.py` fails on a diagram outside a linked need, and on a docs tree
+without any diagram. The docs job of CI and `tests/test_diagram_reqs.py` run it:
+
+```sh
+python3 tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+python3 tools/check_diagram_reqs.py --self-test
+```
 
 ## Firmware C API
 

@@ -44,6 +44,19 @@ Useful flags: `--dry-run` (preview every step, do nothing), `--no-service` (skip
 5. Runs `calictl status` to confirm reads, then installs + enables the `calictl` systemd
    service (the read/monitor loop).
 
+```{req} The Pi runs calictl as one systemd service, reachable only on the LAN and the tailnet
+:id: R_BUSPI_DEPLOY
+:tags: deploy
+
+`install.sh` installs `calictl serve` from a virtualenv as the systemd service `calictl`, which starts
+at boot. The bond lives in the pairing cache (`0600`), the sink credentials in
+`/etc/opencalifornia/calictl.env` (root, `0600`); neither is committed. Remote access goes through
+`tailscale serve` (tailnet only); `tailscale funnel` is never used, because the web UI has no login
+and can write to the unit.
+
+Proposed with the diagram work; needs owner review.
+```
+
 > **`CALICTL_ADDR` is a manual override, not the normal config.** calictl resolves it *before*
 > the pairing cache, so if you set it in `calictl.env` the wizard's Unpair/re-pair will appear to
 > work and then silently revert on the next restart. Leave it unset unless you're forcing a target
@@ -350,6 +363,40 @@ sudo systemctl edit calictl-esp-ingest.service   # [Service] Environment=CALICTL
 sudo systemctl daemon-reload && sudo systemctl enable --now calictl-esp-ingest.timer
 journalctl -u calictl-esp-ingest -n 20            # the per-run summary
 ```
+
+`````{spec} One esp-ingest run
+:id: S_PI_ESP_INGEST_SEQ
+:links: R_ESP_INGEST_GAPFILL, R_ESP_INGEST_DIAG, R_FW_LOG_API
+
+```mermaid
+sequenceDiagram
+participant T as systemd timer (5 min)
+participant I as calictl esp-ingest
+participant C as Cursor file
+participant E as Satellite web (owner task)
+participant SD as SD task (card or flash log)
+participant DB as InfluxDB
+T->>I: start
+I->>C: load seq and the replay state
+loop until more is false
+  I->>E: GET /api/log?since=‹seq›&max=500
+  E->>SD: page request
+  SD-->>E: records with seq above since, oldest first
+  E-->>I: NDJSON lines, trailer next, more, boot, lost
+  alt the page fails
+    I->>E: the same page again, 2 s then 4 s apart, 3 tries in all
+  end
+  Note over I: lost above 0 means records deleted at 90 % full, counted
+  I->>I: stamp (ts, or back-stamped in the same boot), hold the current boot's unstamped tail
+  I->>I: replay frames through serve's decode and water guard
+  I->>DB: Flux: buspi's own points around the batch
+  DB-->>I: times per function
+  I->>I: keep only gaps (no buspi point within 90 s), last per 30 s slot
+  I->>DB: write points, tag source=esp, diagnostics as they are
+  I->>C: save the last seq and the replay state (only after the write)
+end
+```
+`````
 
 ## ESP soak report
 

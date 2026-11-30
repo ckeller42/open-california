@@ -168,7 +168,7 @@ Vendor UUID `0000XXXX-6c77-4b7d-bbf6-a5e587701f3d`. Per subsystem, `NN01` is the
 
 ## Session foundation — connect, handshake, subscribe
 
-```{spec} Connect (with retry), handshake, subscribe
+````{spec} Connect (with retry), handshake, subscribe
 :id: S_SEQ_CONNECT
 :status: live-verified
 :links: R_ACTUATE_ARM, R_PERSISTENT_SESSION
@@ -192,7 +192,6 @@ Vendor UUID `0000XXXX-6c77-4b7d-bbf6-a5e587701f3d`. Per subsystem, `NN01` is the
   There are 12 on this unit. The session is then ready.
 * The app's `1002` VIN check, its version-above-maximum abort and its empty-`1004` reconnect are
   app-only. `calictl` does none of them.
-```
 
 ```mermaid
 sequenceDiagram
@@ -219,6 +218,7 @@ sequenceDiagram
     end
     Note over C,U: session ready, state reads are fresh, writes can be armed
 ```
+````
 
 **Evidence.** Live-verified on the real unit, and captured from the real app on the real unit
 ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). `calictl`'s handshake order is 1001 → 1004 → subscribe-all, the three steps of the app's decompiled handshake; the captured app also reads `1002` before `1001` and `1004`.
@@ -244,7 +244,7 @@ app's `1003` timing is a random 750–850 ms period from a random seed in 1..1 0
 
 ## Guided pairing — passkey entry and stale-bond recovery
 
-```{spec} Guided pairing with passkey entry and stale-bond recovery
+````{spec} Guided pairing with passkey entry and stale-bond recovery
 :id: S_SEQ_PAIRING
 :status: ci-real-stack
 :links: R_PAIRING_SM, R_PAIRING_RUNNER, R_PAIRING_BLUEZ_TRANSPORT, R_PAIRING_STALE_BOND_RECOVERY, R_FAKE_UNIT_FIDELITY
@@ -299,7 +299,6 @@ BlueZ transport ({py:class}`calictl.pairing_bluez.BluezTransport`):
   unregisters the agent and drops the D-Bus connection. A late result from an abandoned
   attempt neither emits an event nor keeps a link.
 * Only the explicit `reset` (`ACT_REMOVE_BOND`) clears `pairing.json`.
-```
 
 ```mermaid
 sequenceDiagram
@@ -350,6 +349,7 @@ sequenceDiagram
     C->>U: release the wizard link (flow end, up to 5 s)
     C->>B: unregister the agent, drop the D-Bus connection
 ```
+````
 
 **Evidence.** The state machine, runner and transport logic are unit-tested
 (`tests/vectors/pairing.json`, `tests/test_pairing_runner.py`,
@@ -369,7 +369,7 @@ and re-pair with the wizard has not been run. Details: [guided-pairing.md](https
 
 ## Notifications
 
-```{spec} Subscribe, then consume pushed state notifications
+````{spec} Subscribe, then consume pushed state notifications
 :id: S_SEQ_NOTIFY
 :status: live-verified
 :links: R_READ_HEARTBEAT_REFRESH, R_READ_LAST_FRAME_WINS, R_CAMPING_OBSERVER, R_VEHICLE_1004, R_LIGHT_CONFIG_LATCH
@@ -401,7 +401,6 @@ path. They are never discarded:
   (favourite save ack), Mode 16 / PN 8 (door contact), Modes 6, 8, 12, 20, 24 — only feeds the
   config latch; the served lamps stay ({py:func}`calictl.semantics.lighting_merge`, the ESP's
   `session.c` the same).
-```
 
 ```mermaid
 sequenceDiagram
@@ -426,6 +425,7 @@ sequenceDiagram
         Note over C: lighting confirm, served lighting state updated from the push
     end
 ```
+````
 
 **Evidence.** Live-verified with calictl's BLE trace of the real unit and captured from the real
 app on the real unit ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). The unit sends no periodic stream and **no**
@@ -438,7 +438,7 @@ pushes ([auto-camper-mode.md](https://ckeller42.github.io/open-california/busine
 
 ## Persistent session supervisor
 
-```{spec} Hold an armed session while the web UI is active, release it when idle
+````{spec} Hold an armed session while the web UI is active, release it when idle
 :id: S_SEQ_SESSION
 :status: live-verified
 :links: R_PERSISTENT_SESSION, R_SESSION_SUPERVISOR
@@ -469,7 +469,6 @@ It is on unless `CALICTL_PERSISTENT_SESSION=0`.
   session up it opens its own connection (heartbeat on). After a move, the daemon nudges the
   supervisor, which reconnects once the lock is free. Guided pairing parks the session with
   `set_mode("disconnect")`.
-```
 
 ```mermaid
 sequenceDiagram
@@ -491,6 +490,7 @@ sequenceDiagram
     Note over S,U: idle polls fall back to cold per-op read_all
     Note over S,U: connect failures back off 5, 10, 30, 60 s, asleep after 4, a command nudges now
 ```
+````
 
 **Evidence.** Live-verified on buspi ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)): the session comes up on a web
 nudge and is released for UI idleness (`persistent session released (web UI idle)`), with no
@@ -503,7 +503,7 @@ command skipping the session warm-up, are covered by tests only; the roof has ne
 
 ## Heartbeat-armed control write
 
-```{spec} Heartbeat-armed control write
+````{spec} Heartbeat-armed control write
 :id: S_SEQ_ACTUATE
 :status: live-verified
 :links: R_ACTUATE_ARM, R_POST_WRITE_CHECK
@@ -537,7 +537,6 @@ daemon runs read-only (the default, `--enable-writes` lifts it). A command first
 readback is compared with the target field by `postcheck.set_check` and reported as applied,
 not applied, or unknown. A readback is a write-through echo, so for lighting the daemon waits
 for the unit's own `1502` push instead ({need}`S_SEQ_LIGHT_COMMIT`).
-```
 
 ```mermaid
 sequenceDiagram
@@ -555,6 +554,7 @@ sequenceDiagram
     C->>U: after SETTLE_S (2.5 s) read the state char (verify, daemon runs set_check on it)
     C->>U: disconnect (heartbeat stops, the load stays latched)
 ```
+````
 
 **Evidence.** Live-verified on the real unit for the cooler (power/level) and camping mode
 (master/lights/USB), and for the air heater; captured from the real app on the real unit
@@ -576,7 +576,7 @@ and without the neutral follow-up. See [control-and-actuation.md §1](https://ck
 
 ## Cooler command — the app's frame
 
-```{spec} Cooler command: the app-faithful frame, then the applied-check
+````{spec} Cooler command: the app-faithful frame, then the applied-check
 :id: S_SEQ_COOLER
 :status: mock-only
 :links: R_COOLER_APP_FRAMES, R_ONOFF_STRICT, R_ACTUATE_ARM, R_POST_WRITE_CHECK, R_PERSISTENT_SESSION, R_APP_FIDELITY
@@ -611,7 +611,6 @@ following:
 * **Check**: after `SETTLE_S` (2.5 s) read `1102`, cache the decode, and compare the targeted
   field with `postcheck.set_check`. The result is applied, not applied, or unknown. The
   readback is an echo, not proof of cooling.
-```
 
 ```mermaid
 sequenceDiagram
@@ -634,6 +633,7 @@ sequenceDiagram
     S->>S: cache the decode, set_check compares Level with 5 (applied, not applied or unknown)
     S-->>H: applied result
 ```
+````
 
 **Evidence.** The frames are recorded from the real app (`tests/vectors/app/cooler.jsonl`,
 replayed byte for byte by `tests/test_app_recordings.py`) and held by `tests/test_calictl.py`.
@@ -647,7 +647,7 @@ so the status stays `mock-only` ([evidence ledger](https://ckeller42.github.io/o
 
 ## Lighting SET and neutral flush
 
-```{spec} Lighting SET, then a neutral flush frame, confirmed by the 1502 push
+````{spec} Lighting SET, then a neutral flush frame, confirmed by the 1502 push
 :id: S_SEQ_LIGHT_COMMIT
 :status: photon-verified
 :links: R_LIGHT_COMMIT
@@ -671,7 +671,6 @@ arming frame, no REQUEST_CONFIG preamble and no heartbeat. `calictl` does the fo
 
 Both `calictl` paths happen to write over a heartbeat-armed link. The unit does not require
 that; the photon trials included un-armed writes.
-```
 
 ```mermaid
 sequenceDiagram
@@ -688,6 +687,7 @@ sequenceDiagram
     Note right of U: lamp PHYSICALLY changes (photon-verified, bare SET included)
     Note over C: daemon confirms from the first newer 1502 push at level N within 1.2 s, never from the readback echo
 ```
+````
 
 **Evidence.** Photon-verified: the owner watched a lamp follow `calictl`'s writes (0 → dark,
 8 → 80 %, 0 → dark), including an immediate bare SET on a cold connection with no
@@ -723,7 +723,7 @@ byte-identical to `control.build` where `calictl` has a builder.
 
 ## Wake-up light and door contact — config edit
 
-```{spec} Wake-up and door-contact edit over the unit's own config
+````{spec} Wake-up and door-contact edit over the unit's own config
 :id: S_SEQ_WAKEUP
 :status: live-verified
 :links: R_LIGHT_WAKEUP, R_LIGHT_DOOR_CONTACT, R_LIGHT_CONFIG_LATCH, R_LIGHT_CONFIG_PULL, R_LIGHT_COMMIT
@@ -759,7 +759,6 @@ Mode 12 reply (stored-favourite bits).
   newer than the pre-write snapshot. For `wakeup` and `door_contact` that push only echoes
   the config, so the cached ProfileNumber and Mode stay as they were. The latch is refreshed
   from the unit's frame.
-```
 
 ```mermaid
 sequenceDiagram
@@ -791,6 +790,7 @@ sequenceDiagram
     S->>U: SET_PROFILE frame PN 8, LightValue 1, then flush 0e00
     U--)S: 1502 Mode 16 PN 8 echo latches DoorContact
 ```
+````
 
 **Evidence.** The wake-up time edit, its on/off switch and the door-contact switch are recorded
 from the real app and reproduced byte for byte (`tests/vectors/app/lighting-wakeup.jsonl`,
@@ -810,7 +810,7 @@ on the real unit, and whether the lights ramp at the set time is unobserved
 
 ## Roof actuation — press-and-hold, SafetyCounter-gated
 
-```{spec} Roof press-and-hold move stream on the roof screen's SafetyCounter stream
+````{spec} Roof press-and-hold move stream on the roof screen's SafetyCounter stream
 :id: S_SEQ_ROOF
 :status: mock-only
 :links: R_ROOF_ACTUATE, R_ROOF_VIEW_STREAM, R_SESSION_SUPERVISOR, R_ROOF_ALERT
@@ -868,7 +868,6 @@ screen:
   one STOP with a live counter. It never waits `ARM_DELAY_S`. The web UI ignores a move press
   within **1000 ms** of the previous move start (`ROOF_REPRESS_MS`; it only matters without a
   view). STOP is never debounced.
-```
 
 ```mermaid
 sequenceDiagram
@@ -901,6 +900,39 @@ sequenceDiagram
     W->>S: POST /api/roof leave (or no refresh for 15 s)
     S->>C: the stream ends, the session stays up
 ```
+````
+
+The web UI's side of the hold, as states:
+
+`````{spec} Roof hold-to-move in the web UI
+:id: S_UI_ROOF_HOLD_STATES
+:links: R_ROOF_ACTUATE, R_ROOF_VIEW_STREAM
+
+```mermaid
+stateDiagram-v2
+  [*] --> UNARMED : roof page open, view posted
+  UNARMED --> ARMED : checklist ticked
+  ARMED --> UNARMED : checklist unticked, page left or tab hidden (view leave)
+  ARMED --> ARMED : press within 1 s of the last move start, ignored
+  ARMED --> HELD : press Open or Close, ignition on, not blocked, roofHold set, move queued
+  HELD --> ARMED : release anywhere, pointer leaves the button, or Stop, STOP posted out of band, a press still queued is dropped
+  HELD --> UNARMED : tab hidden or page left, roofRelease posts the STOP, roofHold cleared, view leave
+```
+`````
+
+Source: `calictl/webui/app.js: roofControls()` (the `start` handler), `roofRelease()`, `roofStop()`,
+`roofViewSync()`, `command()`, `processQueue()`. While `roofHold` is set, `command()` and
+`processQueue()` never call `render()`, so the held button is never rebuilt under the finger.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `UNARMED` | checklist ticked | `ARMED` | Open and Close enabled when the ignition is on and no blocking alert |
+| `ARMED` | checklist unticked, view not visible | `UNARMED` | `POST /api/roof {"action":"leave"}` |
+| `ARMED` | pointerdown or Space/Enter on Open/Close, 1 s since the last start | `HELD` | `roofHold` = the direction, `command("roof", dir)` queued |
+| `HELD` | document pointerup, pointercancel, keyup, pointerleave, Stop | `ARMED` | `roofHold` null, `POST /api/command` roof stop at once, `render()`; a press still queued is dropped, never sent |
+| `HELD` | tab hidden or page left | `UNARMED` | `roofArmed` false, `roofRelease()` posts the STOP and clears `roofHold`, view leave |
+
+Invariants: STOP never waits in the command queue; the screen is not rebuilt while a move is held.
 
 **Evidence.** The frame model comes from the app's roof code and matches captures of the real
 app opening and closing the real roof ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). {term}`Control char <GATT characteristic>` `1401` is ATT handle `0x0037`;
@@ -948,7 +980,7 @@ and [alert-states.md](https://ckeller42.github.io/open-california/business-logic
 
 ## Range validation and the 0x0E link drop
 
-```{spec} Out-of-range writes rejected build-side and by the unit (0x0E)
+````{spec} Out-of-range writes rejected build-side and by the unit (0x0E)
 :id: S_SEQ_REJECT
 :status: live-verified
 :links: R_CONTROL_INT_RANGE, R_ONOFF_STRICT
@@ -965,7 +997,6 @@ and [alert-states.md](https://ckeller42.github.io/open-california/business-logic
 
 A raise or a refusal means the frame is never written. If a bad frame *does* reach the unit, it
 answers ATT `0x0E` and drops the link.
-```
 
 ```mermaid
 sequenceDiagram
@@ -985,6 +1016,7 @@ sequenceDiagram
         end
     end
 ```
+````
 
 **Evidence.** The `0x0E` rejection is `calictl`'s own on-device observation (lighting
 `ProfileNumber=14` with `Mode=4`), not something taken from the app code; status
@@ -998,7 +1030,7 @@ never emits out-of-range values. See
 
 ## Fresh state read under heartbeat
 
-```{spec} Read every state char under a live heartbeat
+````{spec} Read every state char under a live heartbeat
 :id: S_SEQ_READ
 :status: live-verified
 :links: R_READ_HEARTBEAT_REFRESH, R_READ_RETRY_SHARED, R_READ_LAST_FRAME_WINS, R_WATER_STALE_GUARD
@@ -1024,7 +1056,6 @@ app starts its heartbeat after its first reads and beats while connected:
 * Water freshness is not in reach of the heartbeat. The daemon's water guard
   (`freshness.settle_water`, see {need}`S_SEQ_POLL`) holds the last plausible reading and flags
   it stale.
-```
 
 ```mermaid
 sequenceDiagram
@@ -1046,6 +1077,7 @@ sequenceDiagram
     end
     C->>U: disconnect
 ```
+````
 
 **Evidence.** Live-verified with calictl's BLE trace of the real unit ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)).
 `calictl` runs the heartbeat during every read; whether the unit drops a link that carries none
@@ -1061,7 +1093,7 @@ level from `1` to the real value in ~4 s. What starts a measurement is still ope
 
 ## Daemon poll cycle
 
-```{spec} One poll cycle: read, decode, guard, cache, fan out
+````{spec} One poll cycle: read, decode, guard, cache, fan out
 :id: S_SEQ_POLL
 :status: live-verified
 :links: R_READ_HEARTBEAT_REFRESH, R_READ_LAST_FRAME_WINS, R_WATER_STALE_GUARD, R_WATER_RAMP_DEBOUNCE, R_SERVE_STATE_CACHE, R_SESSION_SUPERVISOR, R_CAMPING_OBSERVER, R_FIRMWARE_DRIFT_CAPTURE, R_PLAUSIBILITY_ANCHORS, R_AUTO_CAMPER_CONTROLLER
@@ -1107,7 +1139,6 @@ water reading (both tanks flagged stale), and adds `_meta` (`last_seen`, `age_s`
 `online`, session state and mode, firmware, anchors). The UI shows the last values with their
 age and an offline banner whenever `online` is false. `online` follows the session state once
 the persistent machinery runs, else the recency of the last good poll.
-```
 
 ```mermaid
 sequenceDiagram
@@ -1137,6 +1168,7 @@ sequenceDiagram
     Note over L,U: unit asleep, ConnectionUnavailable, cache and sinks untouched, outcome asleep or ble_error
     Note over W: online false, the UI shows last values with their age and the offline banner
 ```
+````
 
 **Evidence.** Live-verified: this is the loop buspi runs, and the outcome log is
 how telemetry gaps are classified after the fact (`asleep` rows versus connection-loss rows
@@ -1146,7 +1178,7 @@ described in [value-freshness.md](https://ckeller42.github.io/open-california/bu
 
 ## Reachability
 
-```{spec} An unreachable unit makes access intermittent
+````{spec} An unreachable unit makes access intermittent
 :id: S_SEQ_SLEEP
 :status: live-verified
 :links: R_SESSION_SUPERVISOR, R_SERVE_STATE_CACHE
@@ -1163,7 +1195,6 @@ every 30 minutes over two weeks parked. Access is therefore intermittent:
 * `serve` keeps serving the persisted last-known state with an "as of" time, and the web UI
   shows an offline banner ({need}`S_SEQ_POLL`). Nothing is written to InfluxDB meanwhile.
 * Once a connect succeeds again, polling resumes.
-```
 
 ```mermaid
 sequenceDiagram
@@ -1175,6 +1206,7 @@ sequenceDiagram
     Note over C: the next connect after the backoff
     C->>U: connect OK, polls resume (fresh reads)
 ```
+````
 
 **Evidence.** The supervisor behaviour is live-verified on the real unit ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)).
 A parked unit keeps advertising; the multi-day outages buspi once saw came from a Bluetooth setup
@@ -1201,7 +1233,7 @@ failure modes").
 
 ## Power-save hang-up
 
-```{spec} The unit ends a link 30 s in while camping mode is off
+````{spec} The unit ends a link 30 s in while camping mode is off
 :id: S_SEQ_POWER_SAVE_HANGUP
 :status: live-verified
 :links: R_FW_BLE_REST, R_FW_BLE_VIEWER_KEEP, R_FW_SESSION
@@ -1219,7 +1251,6 @@ in. With camping master on, links hold for hours.
 * **Shore power** active or standby (`1602` `StateLandAfs` 1 or 2) keeps the app reconnecting
   (verified against the app's code). Whether the unit itself keeps the link with shore power is
   untested.
-```
 
 ```mermaid
 sequenceDiagram
@@ -1242,6 +1273,7 @@ sequenceDiagram
     C->>U: connect again
     Note over U: a link sooner than 6 s after the hang-up is cut about 1.2 s in
 ```
+````
 
 **Evidence.** Live-verified on the real unit for camping master off with no shore power: an idle
 BlueZ link held with camping on and was ended 30.7 s after encryption with camping off, and the
@@ -1261,7 +1293,7 @@ that evidence. The web-wizard pairing path has not run on the real unit. The WiF
 stays `mock-only`. Details:
 {doc}`firmware` and the owner guide {doc}`howto-esp-wifi-setup`.
 
-```{spec} Satellite pairing from the USB console, then the bonded session
+````{spec} Satellite pairing from the USB console, then the bonded session
 :id: S_SEQ_ESP_PAIRING
 :status: live-verified
 :links: R_FW_PAIRING_SM, R_FW_PAIRING_RUNNER, R_FW_IO_CAP_BEFORE_LINK, R_FW_SESSION, R_FW_VARIANT_GATE
@@ -1306,7 +1338,6 @@ CoreS3) or from the web wizard (`/api/pairing`), by the platform-free C twin of 
   60 s (`CALI_SESSION_STABLE_MS`), and no reconnect starts sooner than 7 s after a link was
   lost (`CALI_SESSION_UNIT_COOLDOWN_MS`): with camping mode off the unit cuts a link that
   starts sooner, and ends every other link after about 30 s ({need}`S_SEQ_SLEEP`).
-```
 
 ```mermaid
 sequenceDiagram
@@ -1338,6 +1369,7 @@ sequenceDiagram
     E-->>K: SNAP line, then SNAP on each later push
     Note over E,U: link lost, reconnect by bond, backoff 1 s doubling to 60 s, never sooner than 7 s
 ```
+````
 
 **Evidence.** The state machine and the runner are held to the same golden vectors as
 `calictl.pairing` (`tests/firmware/test_pairing_sm_parity.py`, `test_runner_fake.py`). The
@@ -1350,7 +1382,7 @@ read state; the web wizard has not been run on the real unit. The parked link ho
 satellite answers the unit's ATT Exchange MTU Request ({need}`S_SEQ_SLEEP`). The variant gate is
 tested on the scripted transport and the host tier (`T_FW_VARIANT_GATE`). See {doc}`firmware` ("Console line protocol").
 
-```{spec} Satellite WiFi setup through the hotspot and captive portal
+````{spec} Satellite WiFi setup through the hotspot and captive portal
 :id: S_SEQ_ESP_WIFI
 :status: mock-only
 :links: R_FW_WIFI_PROVISION, R_FW_HTTP_STATUS, R_FW_WIFI_BLE_COEX, R_NET_CONSTS_SINGLE_SOURCE, R_FW_WIFI_ROLLBACK
@@ -1393,7 +1425,6 @@ state machine (`wifi_sm.c`, a C twin of `tools/wifi_sm_ref.py`) and the runner
   `reverted` with the replacement's `last_error`. `wifi forget` on the console or `DELETE /api/wifi`
   erases the credentials from any state and reopens the hotspot. The WiFi never calls into the
   BLE session, which keeps its link and heartbeat through a WiFi loss.
-```
 
 ```mermaid
 sequenceDiagram
@@ -1425,6 +1456,7 @@ sequenceDiagram
     Note over E,R: saved credentials later unreachable, RETRYING 1 s doubling to 60 s, never wiped, after 5 min the hotspot reopens alongside
     Note over E,R: online, new credentials that fail, the previous ones are restored and rejoined, reverted true
 ```
+````
 
 **Evidence.** The state machine is held to golden vectors against the Python reference
 (`tests/firmware/test_wifi_sm_parity.py`). The captive DNS, the HTTP core, the endpoints and a
@@ -1434,7 +1466,7 @@ joined a 2.4 GHz network through its hotspot, with a Linux laptop on the hotspot
 ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). A phone's sign-in notice, the captive-portal probes of each OS and a
 van WiFi are still to be confirmed (`howto-esp-wifi-setup.md` status box and {doc}`firmware`, "Network watch items").
 
-```{spec} Satellite station-mode control command through the write allow-list
+````{spec} Satellite station-mode control command through the write allow-list
 :id: S_SEQ_ESP_COMMAND
 :status: live-verified
 :links: R_FW_CONTROL_API, R_FW_CONTROL_TWIN, R_FW_WRITE_ALLOWLIST, R_FW_SHARED_UI
@@ -1470,7 +1502,6 @@ write is done. In order:
   after one went out answers `200` with `applied` null and `"unconfirmed": true`: a link
   drop for any reason can come after the unit applied a frame and before its ACK arrives, so
   the page keeps watching the unit's state across the reconnect (20 s).
-```
 
 ```mermaid
 sequenceDiagram
@@ -1519,6 +1550,7 @@ sequenceDiagram
     end
     Note over N,U: the 1003 heartbeat ticks for the whole life of the link, never through this path
 ```
+````
 
 **Evidence.** The Python builders are the authority and the C twin must reproduce every vector
 (`tests/firmware/test_control_parity.py`, `tests/test_control_vectors.py`). The allow-list is

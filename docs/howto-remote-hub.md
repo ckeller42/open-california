@@ -21,6 +21,10 @@ WiFi](howto-esp-wifi-setup.md).
 
 Blue is the internet path: the satellite and the app exchange sealed frames through the broker, end to end. Amber is the LoRa path: uplinks go through TTN to the Worker, which seals them for the broker; the four LoRa commands go from the app to TTN and down to the satellite. Green is the key exchange: the data key moves once, through the hub QR on the satellite's screen. The same links as a flowchart:
 
+````{spec} Remote hub system context
+:id: S_HUB_CONTEXT_FLOW
+:links: R_FW_REMOTE_HUB, R_HUB_BRIDGE, R_UI_REMOTE_APP, R_FW_LORA
+
 ```mermaid
 flowchart LR
     ESP["Satellite (ESP)"] ---|"WiFi: sealed MQTT frames (wss), both ways"| BROKER[("EMQX broker")]
@@ -31,6 +35,7 @@ flowchart LR
     APP -->|"LoRa command, FPort 20 (command key)"| TTN
     TTN -->|"downlink"| ESP
 ```
+````
 
 - **Topics** (`<van>` is the van name): `oc/<van>/online` (presence, last will), `oc/<van>/state`
   (retained), `oc/<van>/req`, `oc/<van>/res`, `oc/<van>/lora/<fport>` (the bridge's sealed uplinks).
@@ -105,6 +110,10 @@ a file in this repository or a log.
 Sections 1 to 4 below, with the keys that move between the services. Steps 5.2 to 5.7 then bring
 the keys into the satellite, the phones and the Worker (see [The van setup in one picture](#the-van-setup-in-one-picture)).
 
+````{spec} Remote hub infrastructure setup
+:id: S_HUB_INFRA_SEQ
+:links: R_HUB_INFRA, R_HUB_BRIDGE
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -134,6 +143,7 @@ O->>G: tag remote-v*
 G-->>O: app on GitHub Pages
 Note over O,C: HUB_KEY comes later, from the satellite's hub QR (step 5.7)
 ```
+````
 
 ## Setup from zero
 
@@ -370,6 +380,10 @@ the setup code before the TTN keys, the repair code after). The app QR and the v
 with a hub config. A tap closes the screen, and so do 120 seconds. Light a dark screen with a tap
 first: the hold that wakes the screen does not count.
 
+````{spec} Remote hub setup order
+:id: S_HUB_SETUP_ORDER_SEQ
+:links: R_FW_REMOTE_HUB, R_FW_FIRST_FLASH, R_FW_PAIRING_WIZARD, R_FW_LORA_SETUP, R_UI_REMOTE_APP
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -411,6 +425,7 @@ O->>E: show the van's code again
 C->>C: zbarcam, wrangler secret put HUB_KEY
 end
 ```
+````
 
 1. **Hotspot, WiFi and pairing.** Follow [How to put the ESP32 satellite on your
    WiFi](howto-esp-wifi-setup.md): the wizard joins the van's WiFi, pairs the camper unit and asks
@@ -462,6 +477,10 @@ end
 
 Steps 2 to 4 of section 5, and the first command over the hub.
 
+````{spec} Remote hub van setup and first command
+:id: S_HUB_VAN_SEQ
+:links: R_FW_REMOTE_HUB, R_UI_REMOTE_APP
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -490,6 +509,7 @@ E->>B: sealed res
 B-->>P: res, app shows the answer
 
 ```
+````
 
 ## Smoke test per link
 
@@ -606,6 +626,10 @@ The LoRa repair QR does **not** carry the hub data: every phone scans the hub QR
 
 The steps above, in order.
 
+````{spec} Remote hub rekey
+:id: S_HUB_REKEY_SEQ
+:links: R_FW_REMOTE_HUB, R_HUB_INFRA
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -624,6 +648,7 @@ O->>W: wrangler secret put HUB_KEY (zbarcam from the QR)
 Note over P,E: the lost phone now has neither the key nor the login
 
 ```
+````
 
 ### The free tier is used up
 

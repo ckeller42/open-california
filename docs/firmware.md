@@ -44,7 +44,24 @@ also host-tier tested (a NimBLE host build against a fake unit), boots in QEMU, 
 bench against the mock unit. The dated rows are in the
 [evidence ledger](business-logic/evidence-ledger.md).
 
-## Three test tiers
+## Test tiers
+
+```{eval-rst}
+.. req:: The firmware is tested in tiers without the van
+   :id: R_FW_TEST_TIERS
+
+   The firmware's behaviour is tested in tiers that need no van: the host tier (the C code on the
+   NimBLE Linux port against the Bumble fake unit, and the web endpoints over a scripted fake WiFi), the
+   sim tier (the ESP-only drivers over a virtual clock and strict device fakes), the QEMU tier (the real
+   esp32s3 image) and the board tier (a CoreS3 on the bench against the mock unit). Each tier lists what
+   it proves and what it cannot prove. The van is the last step.
+
+   Proposed with the diagram work; needs owner review.
+```
+
+````{spec} The firmware test tiers
+:id: S_FW_TEST_TIERS_FLOW
+:links: R_FW_TEST_TIERS, R_FAKE_UNIT_FIDELITY
 
 ```mermaid
 flowchart LR
@@ -53,8 +70,9 @@ flowchart LR
   Q["QEMU tier<br/>real esp32s3 image, no radio"] --> QP(("boot, console protocol,<br/>NVS bond store survives reboot,<br/>no-WiFi-driver path"))
   B["Board tier<br/>CoreS3 on the bench, mock unit"] --> BP(("the real radio stack end to end,<br/>status screen states, control path vs the mock"))
 ```
+````
 
-The three tiers run without the van. The van itself (the real unit) is the last step; its results
+The tiers run without the van. The van itself (the real unit) is the last step; its results
 are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 
 | Tier | What it proves | What it cannot prove | Run locally |
@@ -68,6 +86,39 @@ are the DEVICE rows of the [evidence ledger](business-logic/evidence-ledger.md).
 | **HIL** (bench, not CI: `tools/esplab/hil.sh` on odelly) | The scenarios of `tests/firmware/test_lora_scenarios.py` on a spare CoreS3 with a RAK3172 module (the same steps the sim runs in CI): the RX settings readable, the liveness probe, and with the owner present a real join with uplinks. Each run is repeated on the sim, and the differences of the AT transcripts are written as "fake drift" reports, so the fakes can be corrected from the real module. | The van: a different place, supply and radio environment. The faults that cannot be made on purpose (a latch, a missing AW9523) stay sim-only. | `HIL_PORT=/dev/serial/by-id/usb-Espressif_... tools/esplab/hil.sh identify` (the session checklist: [sim/README.md](https://github.com/ckeller42/open-california/blob/main/sim/README.md#hil-session)) |
 | **Board** (bench, not CI) | The real CoreS3 on a Linux bench against the mock camper unit (`tools/applab/fake_unit_ble.py` on a USB BLE dongle) and a second WiFi stick: flashing from `flasher_args.json`, the USB-Serial/JTAG console, esp-nimble passkey pairing + reconnect by bond, the setup hotspot -> `POST /api/wifi` -> station join, and the spec's seven status-display states (setup, joining, online, pairing, connected, stale, link lost) + dimming by remote `screenshot` (`tools/esplab_display_walk.sh`). **The control path:** `tools/esplab_control_walk.py --url http://calictl-esp.local --fifo … --record …` against the mock unit — every app-recorded action byte-exact at the mock, the app's wake-up edits and a wake-up card edit from Chromium included; the roof refused with no `1401`; console `set`; `403 setup_mode` over the real setup hotspot; the heartbeat through commands; the 30 s water re-read; a fridge toggle from the UI in Chromium. **The pairing wizard:** unpair/reset, pair in station mode and over the setup hotspot's `/app`, a wrong passcode retried, `403` for a control write over the hotspot. **Probe before replace:** *Connect now* with the unit's pairing screen closed keeps the working bond (no passkey, `SNAP` flows); after the unit forgot its bonds a passkey re-pair bonds afresh; with the unit gone the bond is kept and the satellite reconnects on its own once it is back. BOARD rows in the [evidence ledger](business-logic/evidence-ledger.md). | The real camper unit (the bench has only the mock; the van's DEVICE rows cover the real unit), a phone's captive portal, the van's radio environment, the water *stale push then correct read* ordering (not stageable with the mock's console; session-fake tier only). | `tools/esplab_display_walk.sh` on the bench (header lists its env); `firmware/README.md` "Status display" |
 | **Pure-C unit tests** (in the normal `test`/`pytest` job, no BLE) | The pairing state machine (`pairing_sm.c`) replays the same golden vectors as `calictl.pairing`; the runner and the session+console compile and run against scripted fake transports on any host with a C compiler (macOS included). The network pieces too: the WiFi SM replays `tests/vectors/wifi_sm.json` from its Python twin (`tools/wifi_sm_ref.py`), the HTTP core (`http_core.c`), captive DNS (`captive_dns.c`), web handlers (`web.c`, incl. `POST /api/command` against a fake sequencer), JSON writer and the host `cali_net` (`net_host.c`) each run under a small C driver, and the WiFi runner runs next to the BLE session in `test_session_fake.py`. The control twin (`control.c`) replays every vector of `tests/vectors/control.json` byte for byte and its allow-list is scanned exhaustively (`test_control_parity.py`; the Linux host tier repeats both with an i686 `-m32` build, the ESP32-S3's 32-bit `long`); the sequencer (`control_run.c`) runs against the scripted transport in `test_session_fake.py` (arming, one at a time, ATT error, link drop, late ACK, interleaved heartbeat/notify, the follow delay). | Real NimBLE call sequencing (that's the host tier's job); real sockets under load; any radio. | `python -m pytest tests/firmware/test_pairing_sm_parity.py tests/firmware/test_runner_fake.py tests/firmware/test_session_fake.py tests/firmware/test_wifi_sm_parity.py tests/firmware/test_http_core.py tests/firmware/test_captive_dns.py tests/firmware/test_web_handlers.py tests/firmware/test_json.py tests/firmware/test_net_host.py tests/firmware/test_control_parity.py -v` |
+
+`````{spec} A firmware change on its way to a device
+:id: S_DEV_FW_RELEASE_SEQ
+:links: R_FW_OTA, R_FW_FIRST_FLASH, R_SOAK_REPORT
+
+```mermaid
+sequenceDiagram
+participant M as main (merge)
+participant CI as ci.yml
+participant L as release esp-latest
+participant ST as release esp-stable
+actor O as Owner
+participant E as Satellite
+M->>CI: push to main
+CI->>CI: firmware-build (artifact firmware-esp32s3) and firmware-qemu
+CI->>L: firmware-release: cali_fw.bin, then manifest.json, cali_fw_full.bin
+O->>O: soak on the bench, tools/esplab/soak_report.py
+O->>ST: tools/esplab/promote_stable.sh ‹sha›: move the tag, run esp-stable.yml
+ST->>ST: the main run's artifact into esp-stable (bin before manifest)
+alt over the air
+  E->>L: channel latest: GET manifest.json
+  E->>ST: channel stable: GET manifest.json
+  Note over E: then the OTA sequence above
+else over USB, a board that works
+  O->>E: tools/esplab/flash_ci.sh ‹run-id›: bootloader, partition table, otadata, app, never NVS
+else a new board
+  O->>E: cali_fw_full.bin at 0x0 (esptool-js or esptool)
+end
+```
+`````
+
+Source: `.github/workflows/ci.yml` jobs `firmware-build`, `firmware-qemu`, `firmware-release`;
+`.github/workflows/esp-stable.yml`; `tools/esplab/promote_stable.sh`, `tools/esplab/flash_ci.sh`.
 
 ### CI jobs (`.github/workflows/ci.yml`)
 
@@ -138,6 +189,75 @@ connection is a separate matter the console does not report — the same split c
 `/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey is a
 pairing failure (`EV_PAIR_FAIL`): it retries from a fresh scan at once, in the C port and in
 `calictl/pairing.py` alike (golden-vector parity).
+
+### The pairing state machine
+
+`````{spec} The pairing state machine
+:id: S_FW_PAIRING_STATES
+:links: R_PAIRING_SM, R_FW_PAIRING_SM
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> SCANNING : START
+  ERROR --> SCANNING : START
+  SCANNING --> CONNECTING : DEVICE_FOUND
+  CONNECTING --> PAIRING : CONNECTED
+  PAIRING --> WAITING_PASSKEY : PASSKEY_REQUESTED
+  WAITING_PASSKEY --> PAIRING : PASSKEY_ENTERED, passkey sent
+  PAIRING --> VERIFYING : PAIR_OK
+  VERIFYING --> BONDED : VERIFY_OK, bond persisted
+  VERIFYING --> ERROR : VERIFY_FAIL
+  CONNECTING --> SCANNING : CONNECT_FAIL, attempts below 3
+  PAIRING --> SCANNING : PAIR_FAIL, attempts below 3
+  WAITING_PASSKEY --> SCANNING : PAIR_FAIL (link drop), attempts below 3
+  CONNECTING --> ERROR : CONNECT_FAIL, third attempt
+  PAIRING --> ERROR : PAIR_FAIL, third attempt
+  WAITING_PASSKEY --> ERROR : PAIR_FAIL (link drop), third attempt
+  SCANNING --> ERROR : TIMEOUT 30 s
+  CONNECTING --> ERROR : TIMEOUT 20 s
+  PAIRING --> ERROR : TIMEOUT 15 s
+  WAITING_PASSKEY --> ERROR : TIMEOUT 60 s
+  VERIFYING --> ERROR : TIMEOUT 10 s
+  RESETTING --> ERROR : TIMEOUT 10 s
+  IDLE --> RESETTING : RESET, bond removed
+  BONDED --> RESETTING : RESET, bond removed
+  ERROR --> RESETTING : RESET, bond removed
+  RESETTING --> IDLE : RESET_DONE
+  note left of IDLE
+    CANCEL goes from every state to IDLE
+    it stops the scan or drops the link, the bond stays
+  end note
+```
+`````
+
+Source: `calictl/pairing.py: step()` and its line-for-line C twin
+`firmware/components/cali_core/pairing_sm.c: cali_pair_step()`; the timeouts are `TIMEOUT_S`
+(`PAIR_TIMEOUT_S` in `csrc/pairing_consts.h`), the attempt limit `MAX_ATTEMPTS` (3).
+
+| State | Event (guard) | Next state | Actions |
+|---|---|---|---|
+| any | `CANCEL` | `IDLE` | `STOP_SCAN` in `SCANNING`; `DISCONNECT` in `CONNECTING`, `PAIRING`, `WAITING_PASSKEY`, `VERIFYING`; attempts 0 |
+| a state with a timeout | `TIMEOUT` | `ERROR` | the same cleanup; error `timeout` |
+| `IDLE`, `BONDED`, `ERROR` | `RESET` | `RESETTING` | `REMOVE_BOND` |
+| `IDLE`, `ERROR` | `START` | `SCANNING` | `START_SCAN`; attempts 0 |
+| `SCANNING` | `DEVICE_FOUND` | `CONNECTING` | `STOP_SCAN`, `CONNECT` |
+| `CONNECTING` | `CONNECTED` | `PAIRING` | `PAIR` |
+| `PAIRING` | `PASSKEY_REQUESTED` | `WAITING_PASSKEY` | none |
+| `WAITING_PASSKEY` | `PASSKEY_ENTERED` | `PAIRING` | `SEND_PASSKEY` |
+| `PAIRING` | `PAIR_OK` | `VERIFYING` | `VERIFY` |
+| `CONNECTING` / `PAIRING` / `WAITING_PASSKEY` | `CONNECT_FAIL` / `PAIR_FAIL` (attempts + 1 below 3) | `SCANNING` | `DISCONNECT`, `START_SCAN` |
+| `CONNECTING` / `PAIRING` / `WAITING_PASSKEY` | `CONNECT_FAIL` / `PAIR_FAIL` (third attempt) | `ERROR` | `DISCONNECT`; error `connect` / `pair` |
+| `VERIFYING` | `VERIFY_OK` | `BONDED` | `PERSIST_BOND` |
+| `VERIFYING` | `VERIFY_FAIL` | `ERROR` | `DISCONNECT`; error `verify` |
+| `RESETTING` | `RESET_DONE` | `IDLE` | none |
+
+Every other state and event pair is a no-op. Invariants:
+
+- Only `VERIFY_OK` persists a bond, and only `RESET` removes one; `CANCEL` never touches the bond.
+- `BONDED` has no timeout and leaves only through `CANCEL` or `RESET`.
+- A flow makes at most 3 connect or pair attempts before `ERROR`.
+- A link drop in `WAITING_PASSKEY` is a `PAIR_FAIL`: it retries at once, like one in `PAIRING`.
 
 ## BLE session
 
@@ -364,6 +484,112 @@ in `off`, then read `unit_adv_seen_ms_ago` from `GET /api/ble`. The advertised l
 substitute: it is not unique, so a second California on the same campsite would read as "our unit
 is awake".
 
+### BLE mode, power-save rest and link states
+
+`````{spec} BLE mode states
+:id: S_FW_BLE_MODE_STATES
+:links: R_FW_BLE_MODE, R_FW_BLE_IDLE, R_FW_BLE_EXP
+
+```mermaid
+stateDiagram-v2
+  [*] --> HOLD
+  HOLD --> QUIET : set_mode quiet
+  HOLD --> OFF : set_mode off, link dropped (ble_off)
+  QUIET --> OFF : set_mode off, link dropped
+  QUIET --> HOLD : set_mode hold, or a command, Connect, thermostat hold, pairing
+  OFF --> HOLD : set_mode hold, or a command, Connect, thermostat hold, pairing
+  OFF --> QUIET : set_mode quiet, connects unless in rest
+```
+`````
+
+Source: `firmware/components/cali_core/session.c: cali_session_set_mode()`, `wake()`,
+`cali_session_hold()`, `cali_session_on_bonded()`. `set_mode` comes from the console (`ble mode`),
+`POST /api/ble`, the idle policy (`ble_exp_run.c`, `R_FW_BLE_IDLE`) and the experiment (`R_FW_BLE_EXP`).
+
+| Mode | Event | Next mode | Side effects |
+|---|---|---|---|
+| any | `set_mode` to the same mode | same | none |
+| `HOLD`, `QUIET` | `set_mode off` | `OFF` | no reconnect pending, no redial; an up link is dropped (`ble_off`) unless a probe runs |
+| `OFF`, `QUIET` | `set_mode hold` | `HOLD` | heartbeat re-armed; a down link connects at once (1 s backoff) unless in rest |
+| `OFF` | `set_mode quiet` | `QUIET` | a down link connects at once unless in rest |
+| `QUIET`, `OFF` | a command, Connect, an AUTO hold, a new bond | `HOLD` | out of rest, reconnect due after the cooldown |
+
+Invariants: only `HOLD` is ready for a control write (`cali_session_ready()`); `OFF` never
+schedules a reconnect (an off probe can still connect once and drops its link).
+
+`````{spec} Power-save rest states
+:id: S_FW_BLE_REST_STATES
+:links: R_FW_BLE_REST, R_FW_BLE_VIEWER_KEEP
+
+```mermaid
+stateDiagram-v2
+  [*] --> AWAKE
+  AWAKE --> REST : unit hangs up (0x13), rest conditions, no viewer, no command (R_FW_BLE_REST)
+  AWAKE --> AWAKE : unit hangs up, a viewer is active, redial (R_FW_BLE_VIEWER_KEEP)
+  AWAKE --> REST : reconnect out of rest never got a link, nobody looks (unreachable)
+  REST --> REST : rest poll, a probe reads and drops its own link
+  REST --> AWAKE : the probe shows camping on, shore power or ignition (unit_state)
+  REST --> AWAKE : a command, Connect, thermostat hold, an active viewer
+  REST --> AWAKE : new bond (pairing) or session stop
+```
+`````
+
+Source: `session.c: rest_set()`, called from `link_lost()`, `rest_again()`, `probe_end()`,
+`reconnect_soon()`, `cali_session_viewer()`, `cali_session_on_bonded()`, `cali_session_stop()`. The
+rest conditions are `rest_conditions()`: camping mode 0, shore power neither 1 nor 2, ignition known off,
+no auto-camper restore owed and no thermostat hold.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `AWAKE` | link lost with HCI 0x13, mode not off, no command in flight, rest conditions, no viewer | `REST` | no reconnect; the next rest poll in `rest_poll_min` |
+| `AWAKE` | the same, a viewer is active | `AWAKE` | `redial`, backoff 1 s, reconnect after the cooldown |
+| `AWAKE` (left rest, no link up since) | a connect fails or is lost, rest conditions, no viewer, no command | `REST` | `why` `unreachable` |
+| `REST` | the rest poll is due, link down, mode not off | `REST` | `cali_session_probe()`: connect, read all, drop the link |
+| `REST` | a probe ends ok and the rest conditions fail, or the link is lost with live frames that show the unit awake | `AWAKE` | reconnect as usual |
+| `REST` | command, Connect, AUTO hold, viewer active, new bond, stop | `AWAKE` | reconnect due now (not inside the cooldown) |
+
+Invariants: in `REST` only the rest poll, a command, Connect, a viewer or a hold connects;
+`schedule_reconnect()` does nothing in `REST`.
+
+`````{spec} BLE link states
+:id: S_FW_BLE_LINK_STATES
+:links: R_FW_SESSION
+
+```mermaid
+stateDiagram-v2
+  [*] --> DOWN
+  DOWN --> CONNECTING : connect_bonded started
+  DOWN --> DOWN : connect_bonded refused, reconnect on the backoff
+  CONNECTING --> CONNECTED : CONNECTED
+  CONNECTING --> DOWN : CONNECT_FAIL, DISCONNECTED, ENC_FAIL, or 20 s without a verdict
+  CONNECTING --> DOWN : mode off, or cali_session_stop()
+  CONNECTED --> UP : ENC_OK, heartbeat starts, discovery and read-all
+  CONNECTED --> DOWN : ENC_FAIL, DISCONNECTED or 15 s without encryption
+  CONNECTED --> DOWN : mode off, or cali_session_stop()
+  UP --> DOWN : cali_session_stop()
+  UP --> DOWN : DISCONNECTED, discovery or heartbeat write fails, mode off, a rest or off probe ends
+```
+`````
+
+Source: `session.c: connect_now()`, `on_event()`, `cali_session_tick()` (the connect and encryption
+watchdogs), `link_up()`, `link_lost()`, `link_clear()`. Every way to `DOWN` runs `link_lost()` or
+`link_clear()`; only a drop from `UP` logs `link_down` with the reason (`session.c:link_clear()`). Then the rest rules above or the reconnect
+backoff (1 s doubling to 60 s, never inside the 7 s cooldown) decide what comes next.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `DOWN` | `connect_now()` (boot with a bond, the reconnect due, a command, a probe), `connect_bonded()` ok | `CONNECTING` | attempts + 1 |
+| `DOWN` | `connect_bonded()` refused | `DOWN` | a probe ends failed; rest again or the next reconnect on the backoff |
+| `CONNECTING` | `CONNECTED` | `CONNECTED` | the encryption watchdog starts |
+| `CONNECTING` | `CONNECT_FAIL`, `DISCONNECTED`, `ENC_FAIL`, or 20 s (`CALI_SESSION_CONNECT_TIMEOUT_MS`) | `DOWN` | none: the link was never up, so no `link_down` event |
+| `CONNECTING`, `CONNECTED` | mode `off`, `cali_session_stop()` | `DOWN` | the link is dropped; no `link_down` event |
+| `CONNECTED` | `ENC_OK` | `UP` | `link_up` event, heartbeat on, discovery, then the read pass |
+| `CONNECTED` | `ENC_FAIL`, `DISCONNECTED`, or 15 s (`CALI_SESSION_ENC_TIMEOUT_MS`) | `DOWN` | none: the link was never up, so no `link_down` event |
+| `UP` | `DISCONNECTED`, a failed discovery or heartbeat write, mode `off`, `cali_session_stop()`, the end of a rest or off probe | `DOWN` | `link_down` with the reason; the rest rules decide |
+
+Invariants: frames are stored and notifications handled only in `UP`; no reconnect comes sooner
+than 7 s after a lost link.
+
 ## Network: WiFi setup and the web UI
 
 The firmware joins a WiFi network and serves on port 80, in every WiFi mode, the calictl web UI (over
@@ -423,26 +649,68 @@ without the key never shows the wizard or the second code. `/api/state` `device.
 
 ### The WiFi state machine
 
+````{spec} The WiFi state machine
+:id: S_FW_WIFI_STATES
+:links: R_FW_WIFI_PROVISION, R_FW_WIFI_ROLLBACK
+
 ```mermaid
 stateDiagram-v2
   [*] --> UNPROVISIONED
-  UNPROVISIONED --> SETUP_AP : boot, no saved credentials, hotspot up
-  UNPROVISIONED --> CONNECTING : boot with saved credentials, joined_once set
-  SETUP_AP --> CONNECTING : credentials set on the page or console
-  CONNECTING --> ONLINE : got an IP, mDNS announced
-  CONNECTING --> SETUP_AP : failed and typed in this setup flow, credentials cleared
-  CONNECTING --> RETRYING : failed and joined once or loaded from flash
-  ONLINE --> RETRYING : link lost
-  RETRYING --> ONLINE : got an IP
-  RETRYING --> SETUP_AP_RETRYING : 5 min without a join, hotspot reopens
-  SETUP_AP_RETRYING --> ONLINE : got an IP
-  SETUP_AP_RETRYING --> CONNECTING : new credentials set, now a setup-flow join
-  ONLINE --> CONNECTING : credentials replaced, old ones kept as the fallback, hotspot up
-  CONNECTING --> RETRYING : replacement failed, the fallback restored and retried
+  UNPROVISIONED --> SETUP_AP : BOOT_NO_CREDS, hotspot up (R_FW_WIFI_PROVISION)
+  UNPROVISIONED --> CONNECTING : BOOT_WITH_CREDS, joined_once 1
+  SETUP_AP --> CONNECTING : CREDS_SET
+  CONNECTING --> ONLINE : GOT_IP, mDNS, joined_once 1
+  CONNECTING --> SETUP_AP : FAILED, joined_once 0, credentials cleared
+  CONNECTING --> RETRYING : FAILED, joined_once 1 or 2 (2 restores the fallback, R_FW_WIFI_ROLLBACK)
+  ONLINE --> ONLINE : TICK 30 s after the join, hotspot closes
+  ONLINE --> RETRYING : LOST
+  RETRYING --> RETRYING : TICK at the backoff, station restarts
+  RETRYING --> ONLINE : GOT_IP
+  RETRYING --> SETUP_AP_RETRYING : TICK 5 min without a join, hotspot up
+  SETUP_AP_RETRYING --> SETUP_AP_RETRYING : TICK at the backoff, station restarts
+  SETUP_AP_RETRYING --> ONLINE : GOT_IP
+  SETUP_AP_RETRYING --> CONNECTING : CREDS_SET, joined_once 0
+  SETUP_AP_RETRYING --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, a wrong password restores the saved network (R_FW_WIFI_ROLLBACK)
+  ONLINE --> CONNECTING : CREDS_REPLACE if joined, joined_once 2, hotspot up (R_FW_WIFI_ROLLBACK)
+  RETRYING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
+  CONNECTING --> CONNECTING : CREDS_REPLACE if joined (R_FW_WIFI_ROLLBACK)
+  note right of SETUP_AP
+    CREDS_FORGET goes from every state to SETUP_AP
+    station stopped, credentials erased, hotspot up
+  end note
 ```
+````
 
-Not drawn: `CREDS_FORGET` (console `wifi forget`, `DELETE /api/wifi`) goes from **every** state to
-`SETUP_AP` — station stopped, credentials erased, hotspot up. Rules the diagram compresses:
+Source: `firmware/components/cali_core/wifi_sm.c: cali_wifi_step()`, `tick_retrying()` (the twin of
+`tools/wifi_sm_ref.py`); the events come from `wifi_run.c: cali_wifi_run_set_creds()`.
+
+| State | Event (guard) | Next state | Actions |
+|---|---|---|---|
+| any | `CREDS_FORGET` | `SETUP_AP` | `STA_STOP`, `CLEAR_CREDS`, `AP_START`; `joined_once` 0 |
+| `CONNECTING`, `ONLINE`, `RETRYING`, `SETUP_AP_RETRYING` | `CREDS_REPLACE` (`joined_once` not 0) | `CONNECTING` | `STA_STOP`, `AP_START`, `STA_START`; `joined_once` 2 |
+| `UNPROVISIONED` | `BOOT_NO_CREDS` | `SETUP_AP` | `AP_START` |
+| `UNPROVISIONED` | `BOOT_WITH_CREDS` | `CONNECTING` | `STA_START`; `joined_once` 1 |
+| `SETUP_AP` | `CREDS_SET` | `CONNECTING` | `STA_START` |
+| `CONNECTING` | `GOT_IP` | `ONLINE` | `MDNS`; `joined_once` 1 |
+| `CONNECTING` | `FAILED` (`joined_once` 0) | `SETUP_AP` | `LOG_REASON`, `CLEAR_CREDS` |
+| `CONNECTING` | `FAILED` (`joined_once` 1 or 2) | `RETRYING` | `LOG_REASON`, and `RESTORE_PREV` for 2; backoff 1 s |
+| `ONLINE` | `LOST` | `RETRYING` | `STA_STOP`; backoff 1 s |
+| `ONLINE` | `TICK` (hotspot up, 30 s since the join) | `ONLINE` | `AP_STOP` |
+| `RETRYING`, `SETUP_AP_RETRYING` | `TICK` (backoff due) | same | `STA_START`; backoff doubles to 60 s |
+| `RETRYING` | `TICK` (5 min since the loss) | `SETUP_AP_RETRYING` | `AP_START` |
+| `RETRYING`, `SETUP_AP_RETRYING` | `GOT_IP` | `ONLINE` | `MDNS` |
+| `SETUP_AP_RETRYING` | `CREDS_SET` | `CONNECTING` | `STA_START`; `joined_once` 0 |
+
+Every other state and event pair is a no-op.
+
+Invariants:
+
+- A `FAILED` clears credentials only when `joined_once` is 0 (typed in this setup flow).
+- `SETUP_AP` always has the hotspot up; only `ONLINE` closes it.
+- `RESTORE_PREV` follows only a failed join of a replacement (`joined_once` 2).
+- `SETUP_AP_RETRYING` takes new credentials as a replacement (`CREDS_REPLACE`) while a saved network exists, so a wrong password restores it; the runner feeds `CREDS_SET` only when none is saved.
+
+Rules the diagram compresses:
 
 - **Retry.** In `RETRYING`/`SETUP_AP_RETRYING` the station re-joins on a backoff that starts at
   1000 ms and doubles to a 60000 ms cap; saved credentials are **never** wiped by a failure there.
@@ -514,6 +782,49 @@ and 9).
 615 KB to the release image. `partitions.csv` gives the app **two 3 MB OTA slots** on the 16 MB
 flash ([Firmware update from GitHub](#firmware-update-from-github-r_fw_ota)). Details:
 `firmware/README.md` "WiFi build".
+
+`````{spec} WiFi join in the web UI
+:id: S_UI_WIFI_JOIN_STATES
+:links: R_FW_WIFI_PROVISION, R_FW_WIFI_ROLLBACK
+
+```mermaid
+stateDiagram-v2
+  [*] --> FORM
+  FORM --> POSTING : Connect (ssid, password)
+  POSTING --> RETRY : no answer over the hotspot
+  RETRY --> POSTING : after NET_CONNECT_RETRY_MS, once
+  RETRY --> FORM : the retry got no answer
+  POSTING --> FORM : rejected (ssid, psk, store)
+  POSTING --> WATCHING : accepted, or no answer online (it left)
+  WATCHING --> WATCHING : poll GET /api/wifi, or no answer (away)
+  WATCHING --> NEXT_ADDRESS : station with an IP after it was away, wizard view
+  WATCHING --> CONNECTED : station with an IP after it was away
+  WATCHING --> REVERTED : station again, reverted true
+  WATCHING --> FAILED : setup mode after it left, or after more than 3 polls
+  WATCHING --> FORM : no end after JOIN_WATCH_MS (120 s), the watch gives up
+  NEXT_ADDRESS --> [*]
+  CONNECTED --> [*]
+  REVERTED --> FORM
+  FAILED --> FORM
+```
+`````
+
+Source: `calictl/webui/app.js: satJoin()`, `satWatchJoin()`; the reasons are `/api/wifi`
+`last_error` (`JOIN_FAILED`) and `reverted` (`R_FW_WIFI_ROLLBACK`). The poll runs every
+`NET_PAGE_POLL_MS`.
+
+| State | Event | Next state | What the owner sees |
+|---|---|---|---|
+| `FORM` | Connect | `POSTING` | the button is disabled for the join, the retry included |
+| `POSTING` | 200 ok | `WATCHING` | "Connecting to ‹ssid›…" |
+| `POSTING` | 400 `ssid`/`psk`, 500 `store` | `FORM` | the reason |
+| `WATCHING` | station, an IP, away once, the setup wizard | `NEXT_ADDRESS` | "Join ‹ssid› with this phone, then scan the new QR code…" and the station link |
+| `WATCHING` | station, an IP, away once | `CONNECTED` | "Connected as ‹ip›…" and `http://calictl-esp.local` |
+| `WATCHING` | station, `reverted` | `REVERTED` | "The new network didn't work (‹why›), back on ‹ssid›." |
+| `WATCHING` | setup mode after it left it, or after more than 3 polls | `FAILED` | not found, wrong password, or could not join |
+| `WATCHING` | 120 s (`JOIN_WATCH_MS`) with no other end | `FORM` | "No answer from the satellite."; the watch stops |
+
+Invariants: one join per tap; the password field is cleared once the POST is accepted.
 
 ### Endpoints (`web.c`, contract in `include/cali_web.h`)
 
@@ -651,6 +962,48 @@ that does not resolve; PSA `ah()` is checked on the board against the Core spec 
 result is never reported as "the stored bond works". Logs show the raw HCI code (`0x06`), not
 NimBLE's wrapped `0x206`. Board-verified: evidence ledger, "ESP32 satellite probe before replace —
 BOARD rows".
+
+The wizard card in the web UI keeps no pairing state of its own: each step is the last polled
+`/api/pairing` snapshot. Its own states are the card and the poll around that snapshot:
+
+`````{spec} Pairing wizard card in the web UI
+:id: S_UI_PAIRING_CARD_STATES
+:links: R_FW_PAIRING_WIZARD, R_PAIRING_SM
+
+```mermaid
+stateDiagram-v2
+  [*] --> CLOSED
+  CLOSED --> LOADING : open, a cached snapshot that is not idle
+  CLOSED --> CHECKLIST : open, no snapshot or idle, poll on
+  LOADING --> STEP : first GET /api/pairing, poll 1 s on
+  CHECKLIST --> STEP : Pair now (start), poll started when the POST answers a flow in progress
+  STEP --> STEP : poll, the step follows the server state
+  STEP --> SENDING : Pair now, Send code, Cancel, Try again
+  SENDING --> STEP : POST answer (a snapshot, or a request error row), a GET sent before it is dropped as stale, poll armed while a flow runs
+  STEP --> DONE : poll reads bonded, error or idle, poll stops
+  DONE --> SENDING : Try again, or Unpair when a bond exists
+  STEP --> SENDING : New code (cancel, then start)
+  STEP --> CLOSED : Close, poll stops, the server flow runs on
+  DONE --> CLOSED : Close
+```
+`````
+
+Source: `calictl/webui/app.js: openPairingWizard()`, `pairingCard()`, `pairingAction()`,
+`startPairingPoll()`, `stopPairingPoll()`, `pairingFetch()`. `STEP` is one of the server states
+(`scanning`/`connecting` = Searching, `waiting_passkey` = the code field, `pairing`/`verifying`/
+`resetting` = a spinner); `DONE` is `bonded`, `error` or `idle` (`PAIRING_TERMINAL_STATES`).
+
+| State | Event | Next state | Side effects |
+|---|---|---|---|
+| `CLOSED` | open (menu, first run) | `LOADING` or `CHECKLIST` | goes to Home; `GET /api/pairing`; 1 s poll on |
+| `STEP` | poll | `STEP` or `DONE` | re-render, except while the code field has the focus in `waiting_passkey` |
+| `STEP`, `DONE`, `CHECKLIST` | a button | `SENDING` | `pairingBusy`: every button disabled, one POST per tap, 35 s timeout |
+| `SENDING` | answer | `STEP` | a snapshot is adopted; else a request error row (never a raw enum) |
+| any open | Close | `CLOSED` | the poll stops; the server's flow is not cancelled |
+
+Invariants: one wizard POST at a time; one poll on the wire at a time; a `timeout` error after the
+code step reads "The code was not entered in time" (`pairingCodeSeen`), else "No vehicle found" (a
+reload forgets `pairingCodeSeen`).
 
 ### The satellite UI (`R_FW_SHARED_UI`)
 
@@ -954,6 +1307,117 @@ available. `tools/esplab/ota_deploy.sh [stable|main|sha] [esp-url]` sets the cha
 the tag's build, `latest` for `main` or a sha) and runs check → install → verdict from a shell
 (USB recovery: `flash_ci.sh`, below).
 
+`````{spec} OTA update states
+:id: S_FW_OTA_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE
+  IDLE --> CHECKING : check or install (R_FW_OTA)
+  UP_TO_DATE --> CHECKING : check or install
+  AVAILABLE --> CHECKING : check or install
+  ERROR --> CHECKING : check or install
+  CHECKING --> ERROR : manifest not read or not parsed
+  CHECKING --> UP_TO_DATE : manifest sha is the running build
+  CHECKING --> AVAILABLE : another build, check
+  CHECKING --> DOWNLOADING : another build, install
+  DOWNLOADING --> ERROR : download failed, slot dropped
+  DOWNLOADING --> VERIFYING : image in the inactive slot
+  VERIFYING --> ERROR : SHA-256 differs, slot dropped
+  VERIFYING --> ERROR : boot partition not switched
+  VERIFYING --> REBOOTING : boot partition switched, restart
+  UP_TO_DATE --> IDLE : channel changed
+  AVAILABLE --> IDLE : channel changed
+  IDLE --> REBOOTING : rollback (image not confirmed)
+  UP_TO_DATE --> REBOOTING : rollback
+  AVAILABLE --> REBOOTING : rollback
+  ERROR --> REBOOTING : rollback
+  REBOOTING --> ERROR : rollback did not restart
+  REBOOTING --> [*] : restart
+```
+`````
+
+Source: `firmware/components/cali_core/ota.c: cali_ota_request()`, `cali_ota_work()`,
+`cali_ota_set_channel()`, `cali_ota_rollback()`; every `set_state()` is an `ota` diagnostics event.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `IDLE`, `UP_TO_DATE`, `AVAILABLE`, `ERROR` | `cali_ota_request()` (check or install) | `CHECKING` | error, `available_sha` and progress cleared; the OTA task wakes |
+| `CHECKING`, `DOWNLOADING`, `VERIFYING`, `REBOOTING` | a request or a rollback | same | `409 busy` (-2) |
+| `CHECKING` | manifest `get` fails or does not parse | `ERROR` | error `manifest` |
+| `CHECKING` | the manifest sha starts with `device.fw` | `UP_TO_DATE` | none |
+| `CHECKING` | another sha, a check | `AVAILABLE` | `available_sha` set |
+| `CHECKING` | another sha, an install | `DOWNLOADING` | the image streams into the inactive slot |
+| `DOWNLOADING` | download fails | `ERROR` | slot aborted; error `download` |
+| `DOWNLOADING` | done | `VERIFYING` | the slot is read back |
+| `VERIFYING` | SHA-256 differs from the manifest | `ERROR` | slot aborted; error `checksum` |
+| `VERIFYING` | `commit` fails | `ERROR` | error `commit` |
+| `VERIFYING` | `commit` ok | `REBOOTING` | restart |
+| `UP_TO_DATE`, `AVAILABLE` | channel stored | `IDLE` | `available_sha` cleared |
+| a non-busy state | `cali_ota_rollback()` (verdict not a confirmed `valid`, a previous slot exists) | `REBOOTING` | the OTA task marks the image invalid and restarts |
+| `REBOOTING` (rollback) | `ops->rollback` returns | `ERROR` | error `rollback` |
+
+Invariants:
+
+- At most one request runs: the busy states refuse a second one, and an install never passes through a
+  non-busy state between `CHECKING` and `REBOOTING`.
+- Only `VERIFYING` with a matching SHA-256 switches the boot partition.
+- A confirmed image (`verify` `valid`, slot marked) never goes to `REBOOTING` through a rollback (`409 confirmed`).
+
+The same install as a sequence, from the button to the confirmed image:
+
+`````{spec} OTA check, install and verdict
+:id: S_FW_OTA_SEQ
+:links: R_FW_OTA
+
+```mermaid
+sequenceDiagram
+actor O as Owner
+participant UI as Web UI
+participant W as Satellite web (owner task)
+participant T as OTA task
+participant G as GitHub release
+participant B as Bootloader
+O->>UI: Install
+UI->>W: POST /api/ota {"action":"install"}
+W->>T: cali_ota_request(1), state checking
+W-->>UI: 200 {"ok":true}
+T->>G: GET ‹channel›/manifest.json?t=‹uptime ms›
+G-->>T: sha, sha256, size
+alt sha is the running build
+  T->>T: state up_to_date
+else another build
+  T->>T: state downloading
+  T->>G: GET ‹channel›/cali_fw.bin
+  G-->>T: image into the inactive slot
+  T->>T: state verifying, SHA-256 of the slot
+  alt SHA-256 differs
+    T->>T: slot aborted, state error
+  else SHA-256 matches
+    T->>T: boot partition switched, state rebooting
+    T->>B: restart
+    B->>W: boot the new slot, pending verify
+  end
+end
+loop every poll
+  UI->>W: GET /api/state
+  W-->>UI: device.ota state, progress_pct, verify
+end
+Note over W: owner tick: cali_ota_verify_step()
+alt link up once (valid)
+  W->>B: mark the slot valid
+else no_link or ble_dead (failed)
+  O->>W: POST /api/ota {"action":"rollback"}
+  W->>T: state rebooting
+  T->>B: mark invalid and restart into the previous slot
+end
+```
+`````
+
+Source: `ota.c: cali_ota_request()`, `cali_ota_work()`, `cali_ota_verify_step()`,
+`cali_ota_rollback()`; `cali_ota/ota_esp.c: cali_ota_esp_mark_valid()`; `web.c` `POST /api/ota`.
+
 **Rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`): the new slot boots *pending verify*, and
 the app confirms itself only on a valid verdict (logged as `ota: image valid (<why>)` and an
 `ota_verify` diagnostics event). `device.ota.verify` reads `valid` only once the slot is marked valid
@@ -966,6 +1430,41 @@ never while the web server is down:
 | valid (`no_unit`) | 15 min passed, the BLE host synced, and the unit is not advertising: the camper unit off or the van parked alone is no fault |
 | failed (`no_link`) | with a bond and the BLE mode not off, the unit kept advertising (`unit_adv_seen_ms_ago` a number, no gap of 5 min) and no link came up for 40 min |
 | failed (`ble_dead`) | the BLE host never synced with its controller by 15 min |
+
+`````{spec} OTA image verdict states
+:id: S_FW_OTA_VERIFY_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+  [*] --> VALID : boot of a confirmed or factory image
+  [*] --> PENDING : boot of a new image, pending verify
+  [*] --> FROZEN : running state not readable
+  state "PENDING (reported pending)" as FROZEN
+  PENDING --> VALID : link up once since boot (link)
+  PENDING --> FAILED : unit advertising 40 min, no link (no_link)
+  PENDING --> FAILED : BLE host not synced at 15 min (ble_dead)
+  PENDING --> VALID : 15 min, synced, unit not advertising (no_unit)
+  note right of PENDING
+    no verdict before 60 s or while the web server is down
+  end note
+```
+`````
+
+Source: `firmware/components/cali_core/ota.c: cali_ota_verify_begin()`, `cali_ota_verify_step()`. The
+checks run in this order on every owner tick; the first that holds decides:
+
+| Guard (in `PENDING`, 60 s passed, web server up) | Verdict |
+|---|---|
+| the link was up once since the begin | `VALID` (`link`) |
+| a bond, BLE mode not off, adverts without a 5 min gap for 40 min | `FAILED` (`no_link`) |
+| less than 15 min | stays `PENDING` |
+| the BLE host never synced | `FAILED` (`ble_dead`) |
+| no advert window open | `VALID` (`no_unit`) |
+| else (the unit advertises) | stays `PENDING`; the 40 min window decides |
+
+Invariants: `VALID` and `FAILED` are final for the boot. A frozen begin (`pending` < 0) never
+settles and never confirms the slot. `FAILED` never restarts the chip by itself.
 
 The 40 min outlast the power-save rest poll (30 min): with camping off the session leaves an
 advertising unit alone on purpose and connects only on that poll. The `ble_dead` leg exists because
@@ -1015,6 +1514,19 @@ path; a normal update is `curl -X POST http://<esp>/api/ota -d '{"action":"insta
 button). A **new** board gets `cali_fw_full.bin` (the merged image `firmware-build` makes with
 `esptool merge-bin @flash_args`; it erases NVS) from the same release:
 [How to set up a new satellite](howto-esp-first-flash.md).
+
+```{eval-rst}
+.. req:: A new board is flashed from the browser with one release file
+   :id: R_FW_FIRST_FLASH
+
+   Every ``esp-latest`` and ``esp-stable`` release carries ``cali_fw_full.bin``, the merged image
+   (bootloader, partition table, otadata and app) that is written at ``0x0``. A new board gets it over
+   USB from a Chromium browser with esptool-js, or with ``esptool write_flash 0x0``, with no toolchain.
+   The image erases NVS, so it is only for a new or wiped board. After the reset the board boots
+   without a saved WiFi and shows the setup hotspot QR (``R_FW_WIFI_PROVISION``).
+
+   Proposed with the diagram work; needs owner review.
+```
 
 **Memory.** `sdkconfig.defaults` puts mbedTLS (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`, its 16 KB TLS
 record buffer) and the lwIP/WiFi buffers (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`, 8 static WiFi TX
@@ -1346,6 +1858,48 @@ does not erase NVS (`nvs` keeps its offset), so the bonds and the WiFi credentia
 boot after it formats the `log` partition (see above). A satellite that has had only OTA updates
 keeps the old table: it shows `device.flog.state` `none`, and its SD log works as before.
 
+### Log store states
+
+`````{spec} Log store selection states
+:id: S_FW_LOG_STORE_STATES
+:links: R_FW_SD_LOG, R_FW_FLASH_LOG
+
+```mermaid
+stateDiagram-v2
+  [*] --> NONE : boot, flash log mounted (formatted once if needed)
+  NONE --> SD : card mounts and its log opens, room for a segment
+  NONE --> FLASH : no card, flash log mounted and its log opens
+  NONE --> NONE : no card and no flash log, retry every 5 min
+  FLASH --> SD : retry, a card mounts and its log opens
+  FLASH --> NONE : flash write or fsync fails, unmounted, retry in 5 min
+  SD --> SD : write or fsync fails once, card remounted and reopened
+  SD --> FLASH : card pulled, broken or full, flash log opens
+  SD --> NONE : card fails, no flash log
+```
+`````
+
+Source: `firmware/components/cali_sdcard/sdcard_esp.c: select_store()`, `card_open()`, `io_failed()`,
+`flog_mount()`, `sd_task()`; the state is `s_store` (`STORE_NONE`, `STORE_SD`, `STORE_FLASH`). The
+reported states derive from it: `device.sd.state` (`cali_sd_state_e`) and `device.flog.state`
+(`cali_flog_state_e`, `flog_report()`).
+
+| Store | Event (guard) | Next store | `sd.state` / `flog.state` after it |
+|---|---|---|---|
+| any but `SD` | `select_store()` with a mounted card | `SD`, or the fallback when `card_open()` fails | `ok`; `error` when the log does not open or the card has less than a segment free (then unmounted) |
+| `NONE` | `select_store()` with no card, flash log mounted | `FLASH`; open fails: `NONE`, flash unmounted | `flog` `ok`; open fails: `flog` `error` |
+| `SD` | write or fsync fails, the first time in 5 min | remount: `SD` when the card is back, else the flash log | `absent` for a pulled card, `error` for a card without FAT |
+| `SD` | write or fsync fails again within 5 min | `FLASH` or `NONE` | `error`, retry in 5 min |
+| `FLASH` | write or fsync fails | `NONE` | `flog` `error`, remount (never a format) every 5 min |
+| `NONE`, `FLASH` | every 5 min with no card | mount the card, remount the flash log, `select_store()` | |
+
+Invariants:
+
+- The card wins: a mounted card with an open log is always the store; the flash log is the store only
+  without a usable card.
+- Only the boot mount formats the flash partition; a retry never formats.
+- `flog.state` `none` (no `log` partition) is final for the boot.
+- Card I/O holds the display lock; flash I/O never does.
+
 ## Auto camper mode (`R_FW_AUTO_CAMPER`)
 
 calictl serve's "restore camping after you park" (`docs/business-logic/auto-camper-mode.md`) on the
@@ -1388,6 +1942,49 @@ firmware remembers what was on and turns it back on once you park.
   writes the same state again.
 
 The step period is test-tunable on the host build only (`acstep <ms>`, cali-host's stdin).
+
+`````{spec} Auto camper states
+:id: S_FW_AUTO_CAMPER_STATES
+:links: R_FW_AUTO_CAMPER, R_AUTO_CAMPER_RESTORE
+
+```mermaid
+stateDiagram-v2
+  [*] --> IDLE : no debt in kv ac_state
+  [*] --> RESTORING : debt with an open window, a fresh window
+  [*] --> ARMED : debt, no window yet
+  IDLE --> ARMED : ignition on with camping on (armed_engine_shed)
+  ARMED --> RESTORING : ignition off, a 120 s window opens
+  ARMED --> IDLE : camping off while parked (manual cancel)
+  RESTORING --> RESTORING : camping still off, master on written (restoring)
+  RESTORING --> IDLE : camping reads on (restored)
+  RESTORING --> IDLE : SoC below 20 % or a battery warning (stood_down)
+  RESTORING --> IDLE : 3 tries or the window ended (gave_up)
+  RESTORING --> RESTORING : ignition on again, then off, a new window
+  ARMED --> IDLE : switch off or on (debt cleared)
+  RESTORING --> IDLE : switch off or on (debt cleared)
+```
+`````
+
+Source: `firmware/components/cali_core/auto_camper.c: cali_ac_decide()` (the twin of
+`calictl/automation.py: auto_camper_restore_decide()`); the state names are
+`auto_camper_run.c`'s `device.auto_camper.state`: `idle` = no debt (`owe` 0), `armed` = a debt without
+a window (`until` -1), `restoring` = a debt with a window (or one carried over a reboot).
+
+| State | Input (one step, ignition and master known) | Next state | Output |
+|---|---|---|---|
+| any | ignition or master unknown | same | nothing: no edge, the window does not tick |
+| `IDLE` | ignition rises, master was on | `ARMED` | the pre-drive USB and lights stored |
+| `ARMED` | parked (ignition off twice), master falls | `IDLE` | debt cleared |
+| `ARMED` | ignition falls | `RESTORING` | window = now + 120 s, tries 0 |
+| `RESTORING` (parked) | the window ended | `IDLE` | notice `gave up` (window) |
+| `RESTORING` (parked) | master reads on | `IDLE` | notice `camping restored` |
+| `RESTORING` (parked) | SoC known and below 20 %, or a warning | `IDLE` | notice `stood down` |
+| `RESTORING` (parked) | 3 tries made | `IDLE` | notice `gave up` (tries) |
+| `RESTORING` (parked) | else | `RESTORING` | `actuate`: master on, then USB and lights as before; tries + 1 |
+| `RESTORING` | ignition on | `RESTORING` | nothing; the next fall opens a new window |
+
+Invariants: a restore writes only while parked and inside the window, at most 3 times per park; a
+debt never outlives the window; a missing frame never creates or clears a debt.
 **Not yet verified on the van:** a real drive (the shed, the post-park lock and the satellite's link
 through the crank).
 
@@ -1448,6 +2045,49 @@ that opens the thermometer sheet, *Stop the timer first*, or the plain text for 
 change made elsewhere never blocks the stop. In mode `STOPPING` the stop is already held and goes out
 once the link is back: the switch shows AUTO off with the line *Stopping the heater — waits for the
 link*, and a tap is an AUTO request with the same confirmation as from `OFF`.
+
+`````{spec} Thermostat card in the web UI
+:id: S_UI_THERMO_CARD_STATES
+:links: R_FW_THERMOSTAT_API
+
+```mermaid
+stateDiagram-v2
+  [*] --> NO_CARD
+  NO_CARD --> SWITCH_OFF : GET /api/thermostat answers, mode OFF or STOPPING
+  NO_CARD --> SWITCH_ON : GET answers, mode AUTO, DEGRADED or WAITING
+  SWITCH_OFF --> SWITCH_OFF : a blocked reason, the switch disabled
+  SWITCH_OFF --> CONFIRM : tap, nothing queued
+  CONFIRM --> SWITCH_OFF : Cancel
+  CONFIRM --> POSTING : OK, POST mode AUTO with confirm and rev
+  SWITCH_ON --> POSTING : tap, POST mode OFF without rev
+  SWITCH_ON --> POSTING : minus or plus, POST target with rev
+  SWITCH_OFF --> POSTING : minus or plus, POST target with rev
+  POSTING --> SWITCH_OFF : answer or poll, mode OFF or STOPPING
+  POSTING --> SWITCH_ON : answer or poll, mode not OFF or STOPPING
+  POSTING --> POSTING : 409 stale_rev, reload, toast try again
+  %% BUG: a queued change other than OFF is dropped without a word when THERMO became null before it ran
+  SWITCH_OFF --> NO_CARD : a poll fails or answers 404
+  SWITCH_ON --> NO_CARD : a poll fails or answers 404
+```
+`````
+
+Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran ([open issue](https://github.com/ckeller42/open-california/issues/608)).
+
+Source: `calictl/webui/app.js: thermoLoad()`, `thermoPost()`, the AUTO switch and the stepper in the
+card builder, `thermoConfirmText()`. The POSTs run one after the other (`thermoChain`); `thermoBusy`
+counts them, and `thermoWant` shows the tapped target until all have returned.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `NO_CARD` | the screen opens, a Govee is configured, GET answers | `SWITCH_OFF` or `SWITCH_ON` | the card |
+| `SWITCH_OFF` | tap (not blocked, no POST queued) | `CONFIRM` | `confirm()` with the night or the day text |
+| `CONFIRM` | OK | `POSTING` | `{"mode":"AUTO","confirm":true}`, plus `"enabled":true` while the feature is off |
+| `SWITCH_ON` | tap | `POSTING` | `{"mode":"OFF"}` without `rev` (a stop is never blocked) |
+| any card | minus or plus | `POSTING` | `{"target":…,"rev":…}`, shown at once |
+| `POSTING` | 409 `stale_rev` | `POSTING` | reload, "changed elsewhere" toast |
+| any card | a failed or empty GET | `NO_CARD` | the card goes away until the next good poll |
+
+Invariants: an AUTO start always passes the confirm; a stop never carries `rev`.
 
 ### Time to target
 
@@ -1844,9 +2484,76 @@ KEY_POWER, systemd-logind powers off, the Pi halts, and GPIO3 still wakes it.
 - **Log:** `pi-halt[timer|battery|manual]: GPIO8 low <ms> ms`, at boot `pi-halt: after <n> min parked,
   battery guard <n> %`, and one SD record `{"ev":"evt","kind":"pi_halt","reason":…}` per halt.
 
+`````{spec} Pi wake and halt states
+:id: S_FW_PI_STATES
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
+
+```mermaid
+stateDiagram-v2
+  [*] --> PARKED : boot, the parking timer starts
+  PARKED --> DRIVING : ignition 1, wake pulse on the edge if on and 60 s since the last (R_FW_PI_WAKE)
+  HALTED --> DRIVING : ignition 1, wake pulse on the edge
+  DRIVING --> PARKED : ignition 0, the parking timer starts
+  PARKED --> HALTED : parked for the limit, halt pulse (timer or battery) (R_FW_PI_HALT)
+  PARKED --> HALTED : manual halt
+  PARKED --> PARKED : manual wake, the parking timer restarts
+  HALTED --> PARKED : wake pulse (manual), the parking timer restarts
+  DRIVING --> DRIVING : manual halt pulse, no automatic halt while driving
+```
+`````
+
+Source: `firmware/components/cali_core/pi_wake.c: cali_pw_step()`, `cali_pw_pulse()`,
+`cali_ph_pulse()`, `limit_min()`; the state is `s_driving` and `s_halted`. `cali_pw_tick()` passes the
+ignition only while the session is ready (`cali_session_ready()`), else unknown.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| any | ignition unknown | same | nothing; a read gap never makes an edge |
+| `PARKED`, `HALTED` | ignition 1 | `DRIVING` | a wake pulse (GPIO9, 200 ms) when the previous reading was 0 or unknown, wake on ignition is on and the last automatic pulse is 60 s old |
+| `DRIVING` | ignition 0 | `PARKED` | parked since now |
+| `PARKED` | parked for the limit (`ph_min`, at most 10 min with a low battery and the guard on; 0 = no limit) | `HALTED` | a halt pulse (GPIO8, 500 ms), reason `timer` or `battery`; busy: again next step |
+| any | manual wake (`POST /api/pi_wake`, console) | `PARKED` unless driving | parked since now |
+| any | manual halt (`POST /api/pi_halt`, console) | `HALTED`, or `DRIVING` again on the next ignition 1 | a halt pulse, reason `manual` |
+| any | a pulse while either line is low | same | refused (`409 busy`) |
+
+Invariants: at most one automatic halt per park; no automatic halt while driving; the two lines are
+never low together; a line is never driven high.
+
+`````{spec} Pi wake on the ignition, halt after parking
+:id: S_FW_PI_SEQ
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
+
+```mermaid
+sequenceDiagram
+participant U as Camper unit
+participant S as Satellite session
+participant P as pi_wake.c (owner tick)
+participant PI as buspi
+U-->>S: 1004 TerminalOneFive 1 or 1202 Enable 1
+S->>P: cali_pw_step(ignition 1), session ready
+P->>PI: GPIO9 low 200 ms (pin 5, GPIO3)
+PI->>PI: boot from halt (WAKE_ON_GPIO=1)
+Note over P: parked since = now (the wake)
+U-->>S: ignition 0
+S->>P: cali_pw_step(ignition 0), parked since = now
+Note over P: link lost, the unit sleeps: ignition unknown, still parked
+P->>P: parked for ph_min minutes (10 min with a low battery)
+P->>PI: GPIO8 low 500 ms (pin 11, GPIO17)
+PI->>PI: gpio-shutdown, KEY_POWER, systemd-logind powers off
+Note over P: halted: no automatic halt until a wake or the ignition 1
+```
+`````
+
+Source: `pi_wake.c: cali_pw_tick()`, `cali_pw_step()`, `cali_pw_pulse()`, `cali_ph_pulse()`;
+`auto_camper_run.c: cali_ac_ignition()`.
+
 ### Pi wake + shutdown wiring
 
 ![Wiring from the CoreS3 Port B to the Pi 4 header: yellow G9 to pin 5, white G8 to pin 11, black GND to pin 6](assets/esp-pi-wiring.svg)
+
+````{spec} Pi wake and shutdown wiring
+:id: S_FW_PI_WIRING_FLOW
+:links: R_FW_PI_WAKE, R_FW_PI_HALT
 
 ```mermaid
 flowchart LR
@@ -1866,6 +2573,7 @@ flowchart LR
   K --> P6
   R -. "NOT connected, tape off" .-x NC2[" "]
 ```
+````
 
 ```
  Pi 4 seen from the top, USB/Ethernet on the right; the header is along the top edge.
@@ -1975,6 +2683,38 @@ The CoreS3 screen is dark when nobody uses it:
   `DISPLAY_DEADBAND_PCT`, `DISPLAY_PROX_NEAR/FAR`, `DISPLAY_MOTION_WAKE_MG/STILL_MG/REARM_MS`
   (the van check is in [Hardware notes](#hardware-notes)).
 
+`````{spec} Screen backlight states
+:id: S_FW_DISPLAY_STATES
+:links: R_FW_DISPLAY_WAKE
+
+```mermaid
+stateDiagram-v2
+  [*] --> ON : first call is a wake
+  ON --> DIM : 60 s without a wake event
+  DIM --> OFF : 300 s without a wake event
+  DIM --> ON : wake event
+  OFF --> ON : wake event
+  ON --> ON : wake event, the timer restarts
+```
+`````
+
+Source: `firmware/components/cali_core/display_model.c: wake_and_brightness()`: the state is
+computed every tick from the time since `last_wake_ms` (`DISPLAY_DIM_AFTER_MS` 60 s,
+`DISPLAY_OFF_AFTER_MS` 300 s, `csrc/net_consts.h`). A wake event is the first call, a touch, a hand
+near (the rising edge, when `prox_wake`), motion (the rising edge after two reads above 200 mg, when
+`motion_wake`, re-armed after 10 s still), the WiFi or camper row turning red or amber, a QR code that
+appears or changes, and every tick while the LoRa screen is open.
+
+| State | Event | Next state | Brightness |
+|---|---|---|---|
+| any | a wake event | `ON` | the on level (the lux curve plus offset, or `max_pct`; the fixed fallback while the sensor is absent or in error) |
+| `ON` | 60 s since the last wake | `DIM` | 30 % of the on level, at least 3 % |
+| `DIM` | 300 s since the last wake | `OFF` | 0 |
+| any, LoRa screen open | each tick | `ON` | 100 % |
+
+Invariants: ages, uptime, the footer (battery) and green or grey changes never wake the screen; a
+hand or a motion that stays never pins the screen on (edges only).
+
 ### Touch read diagnostics
 
 The failed reads are always `ESP_ERR_INVALID_RESPONSE` — the FT5x06 (I2C `0x38`) NACKing its own
@@ -2051,11 +2791,93 @@ The status screen has one hidden second screen, for the LoRa setup ([LoRaWAN tel
   cannot be read or the mask writes nothing, no frame is sent
   (`LOG display: screenshot failed (lora screen)`). No log line carries any part of the text.
 
+`````{spec} LoRa screen states
+:id: S_FW_LORA_SCREEN_STATES
+:links: R_FW_LORA_SCREEN, R_FW_REMOTE_HUB
+
+```mermaid
+stateDiagram-v2
+  state "CLOSED (0)" as CLOSED
+  state "APP_QR (4)" as APP_QR
+  state "HUB_QR (3)" as HUB_QR
+  state "LORA (1)" as LORA
+  state "SETUP_QR (2)" as SETUP_QR
+  [*] --> CLOSED
+  CLOSED --> APP_QR : 3 s press, a hub config
+  CLOSED --> LORA : 3 s press, no hub config, LoRa available
+  APP_QR --> HUB_QR : 3 s press
+  HUB_QR --> LORA : 3 s press, LoRa available
+  HUB_QR --> HUB_QR : 3 s press, no LoRa
+  LORA --> SETUP_QR : 3 s press, TTN keys known, new transfer key
+  LORA --> LORA : 3 s press, no TTN keys
+  SETUP_QR --> SETUP_QR : 3 s press
+  APP_QR --> CLOSED : tap, short press, 120 s, or the hub config gone
+  HUB_QR --> CLOSED : tap, short press, 120 s, or the hub config gone
+  LORA --> CLOSED : tap, short press, 120 s, or LoRa gone
+  SETUP_QR --> CLOSED : tap, short press, 120 s, or LoRa gone
+```
+`````
+
+Source: `firmware/components/cali_core/display_model.c: lora_screen()`, `lora_next()`, `lora_go()`;
+the state is `show_lora`. A press that starts on a dim or dark screen is spent (it only wakes); an
+unspent press fires once at 3 s (`DISPLAY_LORA_PRESS_MS`); an unspent press that ends sooner, or a tap
+between two ticks, closes the screen; a press held across a close never reopens it.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| `CLOSED` | 3 s press on a lit screen | `APP_QR` with a hub config, else `LORA` with LoRa available, else `CLOSED` | entering `LORA` without TTN keys asks for a new transfer key (`lora_request`) |
+| `APP_QR` | 3 s press | `HUB_QR` | none (no gesture makes a data key) |
+| `HUB_QR` | 3 s press | `LORA` with LoRa available, else stays | as above |
+| `LORA` | 3 s press | `SETUP_QR` with TTN keys, else stays | entering `SETUP_QR` asks for a new transfer key |
+| an open screen | a short press, a tap, 120 s since it opened or rotated, or its condition gone | `CLOSED` | the press is spent |
+
+Invariants: an open screen is lit at 100 %; the QR text never goes to a log line.
+
 ## Remote hub (`cali_hub`)
 
 The satellite can publish its state to an MQTT broker and take API requests from the remote app
 through it, so the app reaches the van from anywhere. Owner setup and operation:
 [How to set up the remote hub](howto-remote-hub.md).
+
+```{eval-rst}
+.. req:: The satellite reaches the remote app through a sealed MQTT hub
+   :id: R_FW_REMOTE_HUB
+
+   With a hub config (KV ``hub_cfg``, ``POST /api/hub`` in station mode only) the satellite connects
+   to the broker over ``wss://`` as the van login, publishes ``oc/<van>/online`` (last will ``0``) and
+   the sealed ``/api/state?hub=1`` on ``oc/<van>/state`` (retained, every 30 s), and answers sealed
+   requests from ``oc/<van>/req`` on ``oc/<van>/res``. Every frame is AES-128-GCM with the per-van data
+   key that the satellite makes (KV ``hub_key``) and shows only in the hub QR. A replay ring per
+   direction and the 120 s time check guard requests; without SNTP time only ``GET`` runs. Over the
+   hub only ``GET /api/*`` and ``POST /api/command`` reach the router, every other request answers
+   ``403 local_only``. **New data key** (``POST /api/hub_key``, station mode only) replaces the data
+   key and resets ``lora_cmd_ctr``. Without a hub config nothing of this runs.
+
+   Proposed with the diagram work; needs owner review.
+
+.. req:: The bridge seals the van's LoRa uplinks for the hub
+   :id: R_HUB_BRIDGE
+
+   The bridge (``bridge/src/index.js``, a Cloudflare Worker) accepts only ``POST /ttn`` with the
+   ``X-OC-Secret`` header equal to its ``WEBHOOK_SECRET``, and fails closed (500) when that secret, the
+   32-hex ``HUB_KEY`` or ``DEV_ID`` is missing or a placeholder. It forwards only uplinks of the van's
+   own device on FPort 2, 3 and 4 (never the key transfer on FPort 12), seals each one with the data
+   key as direction 3 and publishes it retained on ``oc/<van>/lora/<fport>``. It logs no payload and no
+   secret.
+
+   Proposed with the diagram work; needs owner review.
+
+.. req:: The owner sets the hub services up with one login per role
+   :id: R_HUB_INFRA
+
+   The hub runs on services that the owner sets up (:doc:`howto-remote-hub`): a broker with three
+   logins (``van``, ``app``, ``bridge``), each limited to the topics of ``oc/<van>/`` that it needs;
+   the bridge with its secrets set through ``wrangler secret put``, never in a file; a TTN webhook to
+   the bridge with the ``X-OC-Secret`` header; and the remote app on GitHub Pages, deployed only from
+   a ``remote-v*`` tag through the ``remote-app`` environment.
+
+   Proposed with the diagram work; needs owner review.
+```
 
 - **Client:** `cali_hub/hub_esp.c` (esp-mqtt over `wss://`, the CA bundle checks the broker; the same
   URL as the app). Topics `oc/<van>/online` (last will `0`, retained `1` on connect), `oc/<van>/state`
@@ -2232,6 +3054,132 @@ within seconds; a downlink that switches camping mode on (and with it the router
 - **Not yet:** the PWA source switch and its LoRa badge, the pairing of the phone, the camping-mode command, and a van test of
   antenna and coverage.
 
+### LoRa module and setup states
+
+`````{spec} LoRa module task states
+:id: S_FW_LORA_STATES
+:links: R_FW_LORA
+
+```mermaid
+stateDiagram-v2
+  [*] --> OFF
+  OFF --> SETUP : exp_lora on
+  SETUP --> SILENT : no answer after RST and a bus power cycle
+  SILENT --> SETUP : 600 s later
+  SETUP --> NO_KEYS : module set up, no stored keys
+  NO_KEYS --> JOINING : keys stored (setup QR or lora keys)
+  SETUP --> JOINING : module set up, keys stored
+  JOINING --> JOINED : JOINED event within 30 s
+  JOINING --> BACKOFF : no accept, no airtime or no keys
+  BACKOFF --> JOINING : 60 s doubling to 3600 s
+  JOINED --> JOINING : NOT_JOINED answer to a send
+  JOINED --> SETUP : 3 AT commands unanswered (watchdog)
+  JOINING --> SETUP : 3 AT commands unanswered
+  JOINED --> SETUP : setup opened with a new AppKey, rejoin
+  JOINED --> OFF : exp_lora off or lora forget
+  JOINING --> OFF : exp_lora off
+  NO_KEYS --> OFF : exp_lora off
+  BACKOFF --> OFF : exp_lora off
+```
+`````
+
+Source: `firmware/components/cali_lora/lora_esp.c: lora_task()`, `join()`, `send()`,
+`setup_open()`, `cali_lora_join_backoff_s()` (`cali_core/lora.c`). The task keeps no state enum: the
+states above are `s_snap.enabled`, `ready`, `s_silent`, `s_have_keys` and `s_st.joined`, with
+`s_st.note` (`joining`, `join failed`, `join waits: airtime budget`, `module silent`) as their
+visible name.
+
+| State | Event (guard) | Next state | Side effects |
+|---|---|---|---|
+| any | `exp_lora` off | `OFF` | no pin touched, nothing sent; a forget erases the keys |
+| `OFF` or a silent module | each pass | `SETUP` | RST, `module_setup()`; on a failure a 5 V bus power cycle and one more try |
+| `SETUP` | still no answer | `SILENT` | `note` `module silent`, the next try in 600 s |
+| `SETUP` | the module answers, no stored keys | `NO_KEYS` | waits for the setup QR or `lora keys` |
+| `JOINING` | `AT+JOIN` and `+EVT:JOINED` within 30 s | `JOINED` | the join accept counts as a downlink; the energy round goes at once |
+| `JOINING` | no accept, no room in the airtime budget, or no keys | `BACKOFF` | 60 s, doubling, 3600 s from the seventh attempt |
+| `JOINED` | a send answers `NOT_JOINED` | `JOINING` | |
+| `JOINED`, `JOINING` | 3 AT commands unanswered | `SETUP` | reset |
+| `JOINED` | the setup opened with a new AppKey | `SETUP` | reset, set up and join like the first use |
+
+Invariants: a join request is charged to the airtime budget like an uplink; nothing goes on air
+while `exp_lora` is off.
+
+`````{spec} LoRa setup states
+:id: S_FW_LORA_SETUP_STATES
+:links: R_FW_LORA_SETUP, R_FW_LORA_SCREEN
+
+```mermaid
+stateDiagram-v2
+  [*] --> none
+  none --> keys_made : setup QR opened, lora_dev made
+  keys_made --> joined : module joined (shown only)
+  joined --> keys_made : module not joined
+  keys_made --> ttn_keys : TTN keys arrive on FPort 12 and are stored
+  joined --> ttn_keys : TTN keys arrive on FPort 12 and are stored
+  keys_made --> none : lora forget
+  joined --> none : lora forget
+  ttn_keys --> none : lora forget
+  none --> error : a key record unreadable or of the wrong shape
+  keys_made --> error : a key record unreadable or of the wrong shape
+  ttn_keys --> error : a key record unreadable or of the wrong shape
+  error --> none : lora forget
+```
+`````
+
+Source: `firmware/components/cali_core/lora.c: cali_lora_setup_state()`, `kv_usable()`,
+`fill_setup()`, `cali_lora_setup_open()`, `cali_lora_erase_keys()`; the TTN keys are stored by
+`lora_esp.c: handle_event()` from the transfer. The state is not stored: it is read from the kv
+records `lora_ttn` and `lora_dev` every time (`device.lora.setup`).
+
+| `lora_ttn` | `lora_dev` | module joined | `setup` |
+|---|---|---|---|
+| unusable | any | any | `error` |
+| any | unusable | any | `error` |
+| usable | usable or missing | any | `ttn_keys` |
+| missing | usable | no | `keys_made` |
+| missing | usable | yes | `joined` |
+| missing | missing | any | `none` |
+
+Invariants: only a missing `lora_dev` is ever made again, an unusable one never; `error` leaves only
+through `lora forget` (or a key record that becomes readable); no key is ever reported.
+
+`````{spec} LoRa join and the first uplink
+:id: S_FW_LORA_JOIN_SEQ
+:links: R_FW_LORA, R_HUB_BRIDGE
+
+```mermaid
+sequenceDiagram
+participant L as LoRa task
+participant M as RAK3172 module
+participant N as TTN
+participant BR as Bridge (Worker)
+participant H as Hub broker
+L->>M: stored DevEUI, JoinEUI, AppKey (only when they differ)
+L->>L: room in the airtime budget for a join request
+L->>M: AT+JOIN=1:0:8:1
+M-->>L: OK
+M->>N: join request (SF12)
+alt accept within 30 s
+  N-->>M: join accept
+  M-->>L: +EVT:JOINED
+  L->>L: joined, the accept counts as a downlink
+else no accept
+  L->>L: note join failed, wait 60 s doubling to 3600 s, join again
+end
+L->>M: AT+SEND=2:‹energy and water frames›
+M->>N: uplink, FPort 2
+M-->>L: +EVT:TX_DONE
+L->>L: airtime charged, uplinks counted
+N->>BR: webhook POST /ttn, X-OC-Secret
+BR->>BR: only the van's device, FPort 2, 3 or 4, seal as dir 3
+BR->>H: retained oc/‹van›/lora/2
+BR-->>N: 204
+```
+`````
+
+Source: `cali_lora/lora_esp.c: lora_task()`, `join()`, `apply_keys()`, `send()`;
+`bridge/src/index.js: handle()`.
+
 ## External sensors (`R_FW_SENSORS`)
 
 The requirement `R_FW_SENSORS` lives with the sensor API: see {doc}`firmware-api`.
@@ -2384,6 +3332,45 @@ to the sensors and never to the pairing SM or the session.
   own errors (name already used, bad/mismatched key, list full) show below the box, scrolled into
   view and announced (`aria-live`). While a confirmation or a field is open, the 10 s poll leaves the box alone. The ids in the box are the
   boot-local ids above: after a reboot the box simply shows the fresh ones.
+
+`````{spec} Adding a Victron sensor with its key
+:id: S_FW_SENSOR_ADD_SEQ
+:links: R_FW_SENSORS, R_FW_EXPERIMENTAL
+
+```mermaid
+sequenceDiagram
+actor O as Owner
+participant UI as Sensors box (web UI)
+participant W as Satellite web
+participant SN as cali_sensors (scan)
+participant V as Victron device
+O->>UI: open Satellite settings, sensor switch on
+loop every 10 s while the box is open
+  UI->>W: GET /api/sensors
+  W->>SN: cali_sensors_kick(), a scan window soon
+  V-->>SN: advert 0x02E1, 0x10 0x00, model, readout, iv, key-check byte
+  SN->>SN: a seen row (type, model, rssi), never the MAC
+  W-->>UI: configured, seen, scan
+end
+O->>UI: Add on the seen row, name, key (32 hex)
+UI->>W: POST /api/sensors {"add":id,"alias":"…","key":"…"}
+alt id not seen in 10 min, a bad name or key, the key-check byte differs
+  W-->>UI: 400 unknown_id, bad_alias, bad_key or key_mismatch
+  UI-->>O: the error below the box, the form stays open
+else ok
+  W->>W: sens_list in NVS (the key only there)
+  W-->>UI: 200 the GET body, has_key true
+end
+V-->>SN: next advert
+SN->>SN: AES-128-CTR decrypt, ext record
+UI->>W: GET /api/sensors
+W-->>UI: the readings and their age
+Note over O,UI: a wrong key with the right first byte decodes to garbage: compare with VictronConnect
+```
+`````
+
+Source: `web.c: api_sensors()`, `sensors_parse()`; `cali_sensors_add()`, `cali_sensors_kick()`
+(`cali_core/sensors.c`); `calictl/webui/app.js` Sensors box (`satAsk`, `sensBusy`).
 
 ## UX telemetry (`R_UX_TELEMETRY`)
 
@@ -2604,7 +3591,6 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    firmware (and the test setup) would actually catch this class of regression, not just assert
    it away. Never compiled into a device build (``#error`` if ``ESP_PLATFORM`` is also defined).
 
-
 .. req:: A failed touch-controller read never aborts the firmware
    :id: R_FW_TOUCH_NO_ABORT
    :status: implemented
@@ -2615,7 +3601,6 @@ collected here. `firmware/README.md` has the human-readable version of the same 
    error's name shall be logged as an ``evt`` ``touch`` record at most once a minute.
    The record shall carry the last failure's context (CPU MHz, USB/charging, screen state, the
    owner task's last I2C device and ms since, the controller's power mode), each ``null`` when unknown.
-
 
 .. req:: The shared web UI opens instantly and offline on a secure origin, and is installable
    :id: R_UI_PWA_OFFLINE
