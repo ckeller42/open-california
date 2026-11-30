@@ -49,7 +49,8 @@ int cali_wifi_step(cali_wifi_state_t *s, uint8_t ev, uint64_t arg, cali_wifi_act
         return emit(o, emit(o, emit(o, 0, WACT_STA_STOP, 0), WACT_CLEAR_CREDS, 0), WACT_AP_START, 0);
     }
     if (ev == WEV_CREDS_REPLACE) {   /* G2: new creds for a joined station; a failure restores the old */
-        if ((st == WIFI_CONNECTING || st == WIFI_ONLINE || st == WIFI_RETRYING) && s->joined_once) {
+        if ((st == WIFI_CONNECTING || st == WIFI_ONLINE || st == WIFI_RETRYING || st == WIFI_SETUP_AP_RETRYING) &&
+            s->joined_once) {
             set(s, WIFI_CONNECTING, 1, WIFI_REPLACING, 0, 0, 0);
             return emit(o, emit(o, emit(o, 0, WACT_STA_STOP, 0), WACT_AP_START, 0), WACT_STA_START, 0);
         }

@@ -320,7 +320,8 @@ void cali_wifi_run_set_creds(const char *ssid, const char *psk) {
     if (!creds_ok_len(strlen(ssid), strlen(psk))) return;
     /* G2: replacing creds that joined (joined_once 1) keeps them as the fallback; replacing a
      * replacement (WIFI_REPLACING) keeps the fallback it already has. */
-    if (W.have_creds && W.sm.joined_once == 1 && (st == WIFI_CONNECTING || st == WIFI_ONLINE || st == WIFI_RETRYING)) {
+    if (W.have_creds && W.sm.joined_once == 1 &&
+        (st == WIFI_CONNECTING || st == WIFI_ONLINE || st == WIFI_RETRYING || st == WIFI_SETUP_AP_RETRYING)) {
         memcpy(W.prev_ssid, W.ssid, sizeof W.prev_ssid);
         memcpy(W.prev_psk, W.psk, sizeof W.prev_psk);
         W.have_prev = 1;
@@ -329,7 +330,7 @@ void cali_wifi_run_set_creds(const char *ssid, const char *psk) {
     /* ponytail: the caller stored the creds a moment before this; a power cut in between keeps the
      * previous flag. Writing "0" before the creds (in web.c/console.c) closes it if it ever matters. */
     mark_unjoined();
-    if (st == WIFI_SETUP_AP || st == WIFI_SETUP_AP_RETRYING) {
+    if (st == WIFI_SETUP_AP || (st == WIFI_SETUP_AP_RETRYING && !W.have_prev)) {   /* #598: a reopened hotspot with a saved network replaces */
         feed_creds_set();
     } else if (W.have_prev && W.sm.joined_once) {
         /* a joined station gets new creds: station down, hotspot up, join them; a failure restores

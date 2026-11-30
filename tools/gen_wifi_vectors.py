@@ -41,11 +41,6 @@ STRAY = (
     ("stray-unprovisioned-creds-replace", _ZERO, W.WEV_CREDS_REPLACE),
     ("stray-setup-ap-creds-replace", (W.WIFI_SETUP_AP, 1, 0, 0, 0, 0), W.WEV_CREDS_REPLACE),
     ("stray-connecting-unjoined-creds-replace", (W.WIFI_CONNECTING, 1, 0, 0, 0, 0), W.WEV_CREDS_REPLACE),
-    (
-        "stray-setup-ap-retrying-creds-replace",
-        (W.WIFI_SETUP_AP_RETRYING, 1, 1, _MAX, 10000, 370000),
-        W.WEV_CREDS_REPLACE,
-    ),
 )
 
 
@@ -132,6 +127,11 @@ def _cases():
             "got-ip-while-retrying",
             (W.WIFI_RETRYING, 0, 1, 4000, 10000, 17000),
             [(W.WEV_GOT_IP, 0), (T, 20000)],
+        ),
+        (
+            "replace-while-setup-ap-retrying",  # #598: the saved network is the fallback
+            (W.WIFI_SETUP_AP_RETRYING, 1, 1, _MAX, 10000, 370000),
+            [(W.WEV_CREDS_REPLACE, 0), (F, 2)],
         ),
         (
             "creds-set-while-setup-ap-retrying",

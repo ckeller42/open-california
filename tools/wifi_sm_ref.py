@@ -20,7 +20,7 @@ State is ``(st, ap_up, joined_once, retry_ms, since_ms, next_try_ms)`` (:class:`
 (``WEV_BOOT_WITH_CREDS``: saved creds were validated when saved) and 0 only for creds typed in
 the current setup flow (``WEV_CREDS_SET``); only a FAILED with ``joined_once == 0`` clears creds.
 ``joined_once == 2`` (:data:`REPLACING`, PR D G2) marks creds typed to *replace* a network that had
-joined (``WEV_CREDS_REPLACE`` from CONNECTING/ONLINE/RETRYING with ``joined_once == 1``): a FAILED
+joined (``WEV_CREDS_REPLACE`` from CONNECTING/ONLINE/RETRYING/SETUP_AP_RETRYING with ``joined_once == 1``): a FAILED
 then emits ``WACT_RESTORE_PREV`` (the runner puts the previous, joined creds back) and retries them
 as joined creds (RETRYING) instead of clearing anything; a GOT_IP makes them joined (1).
 ``ap_up`` tracks the SM's *intent*: it is set when the SM emits ``WACT_AP_START`` and cleared
@@ -109,7 +109,7 @@ def step(state, ev, arg=0):
     if ev == WEV_CREDS_REPLACE:
         # new creds for a station whose creds joined: station down, hotspot up (a fallback to fix a
         # typo from), join the new ones; a failure restores the previous creds (G2)
-        if st in (WIFI_CONNECTING, WIFI_ONLINE, WIFI_RETRYING) and s.joined_once:
+        if st in (WIFI_CONNECTING, WIFI_ONLINE, WIFI_RETRYING, WIFI_SETUP_AP_RETRYING) and s.joined_once:
             return (
                 WifiState(WIFI_CONNECTING, 1, REPLACING, 0, 0, 0),
                 [(WACT_STA_STOP, 0), (WACT_AP_START, 0), (WACT_STA_START, 0)],
