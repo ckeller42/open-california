@@ -2077,7 +2077,7 @@ stateDiagram-v2
 ```
 `````
 
-Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran (no issue yet).
+Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran ([open issue](https://github.com/ckeller42/open-california/issues/608)).
 
 Known bug: in `STOPPING` a tap on OFF changes nothing, because the stop is already held, and the card shows no answer ([open issue](https://github.com/ckeller42/open-california/issues/601)).
 
