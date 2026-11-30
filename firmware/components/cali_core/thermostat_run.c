@@ -34,6 +34,15 @@ static cali_thermo_out_t s_out;     /* the last step's output (status) */
 static const char *s_reason;        /* the last reason that was not NULL */
 static int s_on, s_req, s_due;
 static int s_auto_kv;               /* the stored CALI_THERMO_AUTO_KEY: AUTO is on */
+static int s_stop_kv;               /* CALI_THERMO_STOP_KEY holds a stop that waits (STOPPING) or is not yet read back */
+/* the causes a stop can carry (cali_thermo_state_t.stop_why), by their index in CALI_THERMO_STOP_KEY */
+static const char *const STOP_WHY[] = {"USER_OFF", "DISABLED", "BATTERY_LOW", "OVERHEAT", "TARGET_EXCEEDED_AT_MIN_LEVEL"};
+#define N_STOP_WHY (sizeof STOP_WHY / sizeof STOP_WHY[0])
+typedef struct {
+    uint8_t ver, normal, permanent, why;   /* why: STOP_WHY index; an unknown one restores as a safety stop */
+    int32_t level;
+} th_stop_t;
+#define TH_STOP_VER 1
 static uint64_t s_resume_until;     /* the end of a resume's wait after the boot; 0 = not started */
 static uint64_t s_next;
 static uint64_t s_link_wait;        /* an AUTO tap waits for the link it woke until this uptime; 0 = not yet */
@@ -278,6 +287,17 @@ static void step(uint64_t now) {
                                           S.mode == CALI_THERMO_WAITING));
         if (want != s_auto_kv && cali_kv_set(CALI_THERMO_AUTO_KEY, &want, 1) == 0) s_auto_kv = want;
     }
+    /* a stop that waits in STOPPING is stored, so a reboot does not drop it: written when STOPPING begins, erased
+     * once no stop is owed (also not one sent from STOPPING that waits for its readback in OFF) */
+    if (S.mode == CALI_THERMO_STOPPING && !s_stop_kv) {
+        th_stop_t r = {TH_STOP_VER, (uint8_t)(S.stop_snapshot.normal != 0), (uint8_t)(S.stop_snapshot.permanent != 0),
+                       2, S.stop_snapshot.level};   /* 2 = BATTERY_LOW: a cause not in the table is a safety stop */
+        for (size_t k = 0; k < N_STOP_WHY; k++)
+            if (S.stop_why && strcmp(S.stop_why, STOP_WHY[k]) == 0) r.why = (uint8_t)k;
+        if (cali_kv_set(CALI_THERMO_STOP_KEY, &r, sizeof r) == 0) s_stop_kv = 1;
+    } else if (s_stop_kv && S.mode != CALI_THERMO_STOPPING && !(S.mode == CALI_THERMO_OFF && S.has_pending)) {
+        if (cali_kv_erase(CALI_THERMO_STOP_KEY) == 0) s_stop_kv = 0;
+    }
     eta_update(now, &in, field(h, nh, "RunningTimeinAction"));
 
     if (s_out.reason && (!s_reason || strcmp(s_out.reason, s_reason) != 0 || S.mode != mode_before))
@@ -440,6 +460,21 @@ void cali_thermo_run_init(void) {
     s_reason = NULL;
     cali_thermo_init(&S);
     S.resume = s_on && s_auto_kv;   /* never with the feature off: the first step then clears the stored flag */
+    {   /* a stop that waited before the boot waits again, with its snapshot (also with the feature off) */
+        th_stop_t r;
+        size_t rn = sizeof r;
+        s_stop_kv = cali_kv_get(CALI_THERMO_STOP_KEY, &r, &rn) == CALI_KV_OK;
+        if (s_stop_kv && rn == sizeof r && r.ver == TH_STOP_VER && r.normal <= 1 && r.permanent <= 1 &&
+            (r.normal || r.permanent) && (r.level == CALI_THERMO_NONE || (r.level >= 1 && r.level <= 10))) {
+            S.mode = CALI_THERMO_STOPPING;
+            S.has_stop_snapshot = 1;
+            S.stop_snapshot.normal = r.normal;
+            S.stop_snapshot.permanent = r.permanent;
+            S.stop_snapshot.level = r.level;
+            S.stop_why = STOP_WHY[r.why < N_STOP_WHY ? r.why : 2];
+            S.resume = 0;   /* the stop is owed: no takeover */
+        }
+    }
     memset(&s_out, 0, sizeof s_out);
     s_stepped = 0;
     s_en = 0;
@@ -450,7 +485,8 @@ void cali_thermo_run_init(void) {
     s_out.status.t_ref = s_out.status.t_out = s_out.status.level = CALI_THERMO_NONE;
     s_out.status.end = "none";
     s_out.status.wait_left_s = CALI_THERMO_NONE;
-    cali_log("thermostat: %s%s", s_on ? "enabled" : "disabled", S.resume ? ", AUTO was on: resume" : "");
+    cali_log("thermostat: %s%s", s_on ? "enabled" : "disabled",
+             S.resume ? ", AUTO was on: resume" : S.mode == CALI_THERMO_STOPPING ? ", a stop waits: STOPPING" : "");
 }
 
 void cali_thermo_run_tick(uint64_t now_ms) {
@@ -469,13 +505,15 @@ void cali_thermo_run_tick(uint64_t now_ms) {
     }
     if (s_wait || s_n) return;   /* a batch is going out: its done callback sends the next */
     /* an AUTO tap from OFF woke the link (cali_thermo_request): give it time to come up and, in OFF the session
-     * does not re-read 1702, to read the heater (the hold reads it at once), then step */
-    if (s_req == CALI_THERMO_REQ_AUTO && s_on && S.mode == CALI_THERMO_OFF) {
+     * does not re-read 1702, to read the heater (the hold reads it at once), then step. In STOPPING with the
+     * owner's own stop the AUTO waits as long as that stop: the owner's last request wins (an OFF ends the wait) */
+    int own_stop = S.mode == CALI_THERMO_STOPPING && S.stop_why && strcmp(S.stop_why, "USER_OFF") == 0;
+    if (s_req == CALI_THERMO_REQ_AUTO && s_on && (S.mode == CALI_THERMO_OFF || own_stop)) {
         uint64_t at = cali_session_frame_ms((size_t)fn_index("airheater"));
         if (!cali_session_ready() || !at || now_ms - at > (uint64_t)C.s.heater_stale_ms) {
             cali_session_hold(1);   /* the step's hold(busy) releases it when the request is refused */
             if (!s_link_wait) s_link_wait = now_ms + CALI_THERMO_LINK_WAIT_MS;
-            if (now_ms < s_link_wait) return;
+            if (own_stop || now_ms < s_link_wait) return;
         }
     }
     s_link_wait = 0;
