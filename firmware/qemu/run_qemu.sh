@@ -12,11 +12,15 @@
 # Needs ESP-IDF's environment (`. $IDF_PATH/export.sh`): qemu-system-xtensa is the build pinned by
 # the IDF's tools/tools.json (IDF v6.1: espressif/qemu esp-develop-9.2.2-20260417, installed in the
 # espressif/idf:v6.1 image). The QEMU arguments are `idf.py qemu`'s for esp32s3
-# (tools/idf_py_actions/qemu_ext.py), with two differences: the flash file is not regenerated on
-# every run (idf.py qemu re-merges and so wipes NVS unless given --flash-file), and UART0 goes to
+# (tools/idf_py_actions/qemu_ext.py), with three differences: the flash file is not regenerated on
+# every run (idf.py qemu re-merges and so wipes NVS unless given --flash-file), UART0 goes to
 # stdio WITHOUT the QEMU monitor multiplexed onto it (`-serial stdio -monitor none` instead of
 # `-nographic -serial mon:stdio`): stdin/stdout are the firmware console's line protocol, nothing
-# else. Stop with SIGTERM (or SIGINT). The Ethernet NIC (open_eth) is on QEMU's user network: the image's
+# else; and both cores run on one host thread (`-accel tcg,thread=single`, #613). With QEMU's default
+# multi-threaded TCG, a flash cache MMU remap on one core (esp_partition_mmap/munmap, e.g. the
+# otadata read behind `ota status`) races the other vCPU and QEMU itself breaks: it aborts
+# ("atomic_mmu_lookup: code should not be reached", "Bad ram pointer", glibc heap corruption) or the
+# guest takes a false LoadStorePIFAddrError. test_repeated_otadata_reads_keep_the_emulator_alive. Stop with SIGTERM (or SIGINT). The Ethernet NIC (open_eth) is on QEMU's user network: the image's
 # DHCP lease is 10.0.2.x and the host is 10.0.2.2 (the OTA test's release server, CONFIG_CALI_QEMU_ETH).
 set -euo pipefail
 
@@ -44,7 +48,7 @@ open(sys.argv[1], "wb").write(QEMU_TARGETS["esp32s3"].default_efuse)
 PY
 fi
 
-exec qemu-system-xtensa -M esp32s3 -m 32M \
+exec qemu-system-xtensa -M esp32s3 -m 32M -accel tcg,thread=single \
     -drive "file=$flash,if=mtd,format=raw" \
     -drive "file=$efuse,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32s3.efuse,property=drive,value=efuse \
