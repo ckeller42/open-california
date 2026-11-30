@@ -191,3 +191,21 @@ def test_unconfirmed_ota_image_rolls_back_on_reset(qemu):
     st = s2.expect("LOG ota: fw=")
     assert " slot=ota_0 img_state=2 " in st, st  # back on the confirmed image
     assert not any("awaits its verdict" in line for line in s2.log), "\n".join(s2.log)
+
+
+def test_diag_record_has_the_lwip_task_stack(qemu):
+    """The diag record's ``stack_min`` has an entry for every task of ``diag_tick``'s list that runs.
+    The probe build's Ethernet (``CONFIG_CALI_QEMU_ETH``) starts the lwIP task, and its entry
+    (``lwip``) must be there: IDF 6.1 names that task "tcpip", and the old name "tiT" found no task.
+    ``diagprobe`` writes the record at once; the probe build sends it to the console.
+
+    .. test:: The diag record has the stack high-water mark of the lwIP task (QEMU tier)
+       :id: T_FW_DIAG_STACK_LWIP_QEMU
+       :links: R_FW_DIAG_LOG
+    """
+    s = qemu.boot()
+    s.expect("LOG eth: up 10.0.2.", timeout=90)  # the lwIP task runs (STATE may come before or after)
+    s.send("diagprobe")
+    rec = s.expect("LOG diag", lambda v: isinstance(v, dict) and v.get("ev") == "diag", timeout=30)
+    assert "owner" in rec["stack_min"], rec  # the record itself is complete
+    assert rec["stack_min"].get("lwip", 0) > 0, rec

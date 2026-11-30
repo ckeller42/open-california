@@ -225,19 +225,34 @@ static int log_hook(const char *fmt, va_list ap) {
 typedef struct { uint64_t idle, at; int pct; } cpu_win_t;   /* cpu_pct's window */
 static int cpu_pct(cpu_win_t *w);
 
+#if CONFIG_CALI_QEMU_PROBE
+/* The probe build has no SD card: the diag records go to the console ("LOG diag {...}"), and the
+ * "diagprobe" line makes the next tick write the diag record now (test_qemu_boot.py). Owner task only. */
+static int s_diag_probe;
+static int diag_console(const char *body) {
+    cali_log("diag {%s}", body);
+    return 0;
+}
+#endif
+
 /* Owner task, every tick: the boot event (retried until the card takes it), the diag record. */
 /* nimble_host and cali_core are the same "owner" (one of them exists: the core task only without the BT
  * controller), so at most CALI_DIAG_STACKS (8) of these run at once and the record stays within its body. */
 static void diag_tick(uint64_t now) {
     static const char *const TASKS[][2] = {{"nimble_host", "owner"}, {"cali_core", "owner"}, {"cali_sd", "sd"},
                                            {"taskLVGL", "display"}, {"cali_ota", "ota"}, {"cali_console", "console"},
-                                           {"tiT", "lwip"}, {"cali_lora", "lora"}, {"cali_lora_rx", "lora_rx"}};
+                                           {"tcpip", "lwip"}, {"cali_lora", "lora"}, {"cali_lora_rx", "lora_rx"}};
     static cpu_win_t win = {0, 0, -1};
     cali_diag_health_t h = {0};
     if (!s_boot_logged)
         s_boot_logged = cali_diag_boot(reset_name(esp_reset_reason()), cali_fw_version(), cali_time_boot(), s_prev_up) == 0;
     if (s_boot_logged && !s_panic_done) s_panic_done = cali_diag_panic(&s_panic) >= 0;   /* after the boot record */
-    if (!cali_diag_due(now)) return;
+    int due = cali_diag_due(now);
+#if CONFIG_CALI_QEMU_PROBE
+    due |= s_diag_probe;
+    s_diag_probe = 0;
+#endif
+    if (!due) return;
     cali_diag_log(now, NULL);   /* a log storm's dropped count, even if no warning follows */
     s_rtc_up_s = (uint32_t)(now / 1000);
     s_rtc_magic = RTC_MAGIC;
@@ -393,7 +408,8 @@ static void do_work(void) {
     if (!atomic_load(&s_ready)) return;
     while (xQueueReceive(s_lines, line, 0) == pdTRUE) {
 #if CONFIG_CALI_QEMU_PROBE
-        if (!kvprobe_line(line))
+        if (strcmp(line, "diagprobe") == 0) s_diag_probe = 1;
+        else if (!kvprobe_line(line))
 #endif
 #if CONFIG_CALI_DISPLAY
             if (!cali_display_shot_line(line) && !cali_display_touch_line(line) && !cali_i2c_dump_line(line))
@@ -638,7 +654,11 @@ void app_main(void) {
     }
     if (s_rtc_magic == RTC_MAGIC) s_prev_up = (long)s_rtc_up_s;
     s_rtc_magic = 0;   /* this boot writes its own once its first diag is due */
+#if CONFIG_CALI_QEMU_PROBE
+    cali_diag_sink = diag_console;   /* no SD card in QEMU: diagnostics -> the console */
+#else
     cali_diag_sink = cali_sdlog_text;   /* diagnostics -> the SD log (no card: dropped) */
+#endif
     s_vprintf = esp_log_set_vprintf(log_hook);
     if (cali_platform_init(NULL) != 0) cali_log("store: NVS namespace unusable, bonds will not persist");
     {   /* is DFS really active this boot (#346)? the live esp_pm config, as device.display.dfs/pm */
