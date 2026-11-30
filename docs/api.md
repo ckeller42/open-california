@@ -74,6 +74,8 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.test_web_serve.test_a_pushed_unit_frame_latches_the_lighting_config
 .. autofunction:: tests.test_web_serve.test_wakeup_edit_pulls_the_config_with_request_config_then_proceeds
 .. autofunction:: tests.test_web_serve.test_unpair_then_pair_another_unit_forgets_the_old_units_config
+.. autofunction:: tests.test_web_serve.test_unpair_takes_the_daemon_off_the_old_unit
+.. autofunction:: tests.test_web_serve.test_unpair_mid_flow_keeps_the_unit
 .. autofunction:: tests.test_web_serve.test_poll_door_contact_echo_keeps_the_active_profile
 .. autofunction:: tests.test_web_serve.test_confirm_waits_past_the_rising_zones_first_frame
 .. autofunction:: tests.e2e.test_gui.test_favourite_save_is_not_an_activation

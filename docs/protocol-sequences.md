@@ -282,7 +282,10 @@ BlueZ transport ({py:class}`calictl.pairing_bluez.BluezTransport`):
   radio, no budget left) is `EV_CONNECT_FAIL` with the bond **and** `pairing.json` kept.
 * `EV_CONNECT_FAIL` and `EV_PAIR_FAIL` retry from a fresh scan, up to 3 attempts in all,
   then ERROR `connect_failed` / `pairing_failed`. Any state timeout leads to ERROR
-  `timeout`. `cancel` returns to IDLE.
+  `timeout`. `cancel` returns a running flow to IDLE; in idle, bonded, error or resetting
+  it changes nothing (a stale cancel from a second tab never drops a bond, like the ESP).
+  A link drop while waiting for the passkey (`Pair()` fails) is `EV_PAIR_FAIL` there too: it
+  retries at once, it does not wait for the 60 s timeout.
 * PAIRING (15 s): `Device1.Pair()` → WAITING_PASSKEY (60 s) until the user types the 6-digit
   passkey the unit displays → VERIFYING (10 s): `1001` + `1004` must read, and at least one
   readable char → BONDED: cache the identity address in `pairing.json` (mode 0600) and
@@ -1281,7 +1284,7 @@ CoreS3) or from the web wizard (`/api/pairing`), by the platform-free C twin of 
   prints a `STATE` line with the identity address.
 * A failed connect or pairing retries from a fresh scan, up to the state machine's attempt
   limit, then ERROR. Every state has the same timeouts as `calictl.pairing`. As on the Pi, a
-  link drop while waiting for the passkey does not end the wait, the 60 s timeout does.
+  link drop while waiting for the passkey is a pairing failure: it retries at once.
 * The bond itself is persisted by NimBLE's store callbacks into the platform key-value store
   (NVS on the chip). The runner's persist step has nothing left to do.
 * **Bonded session** (`cali_session`): the `1003` heartbeat starts at once and then runs for

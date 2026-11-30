@@ -135,9 +135,9 @@ the QEMU image) — `firmware/components/cali_core/include/cali_console.h`:
 `STATE` mirrors calictl, not the link: after a boot with a stored bond the pairing state machine is
 `idle` (address = the bonded identity) before any link is up. Whether the session holds a
 connection is a separate matter the console does not report — the same split calictl's
-`/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey ends
-`WAITING_PASSKEY` only through the 60 s timeout, in the C port and in `calictl/pairing.py` alike
-(golden-vector parity).
+`/api/pairing` and `/api/state` `_meta` make. A link drop while waiting for a passkey is a
+pairing failure (`EV_PAIR_FAIL`): it retries from a fresh scan at once, in the C port and in
+`calictl/pairing.py` alike (golden-vector parity).
 
 ## BLE session
 

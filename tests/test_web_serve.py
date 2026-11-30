@@ -2108,6 +2108,42 @@ def test_unpair_then_pair_another_unit_forgets_the_old_units_config(monkeypatch)
         assert "lighting" not in json.load(f)["last"]
 
 
+def test_unpair_takes_the_daemon_off_the_old_unit(monkeypatch):
+    """#594: after Unpair the daemon must stop targeting the old unit: ``dev.addr`` falls back to
+    the unpaired placeholder (no poll connects to the removed bond) and the live session is
+    released.
+
+    .. test:: Unpair takes the daemon off the old unit
+       :id: T_SERVE_UNPAIR_CLEARS_TARGET
+       :links: R_SERVE_UNIT_CHANGE_FORGETS
+    """
+    s, _ = _unit_a_server(monkeypatch)
+    modes = []
+
+    async def fake_set_mode(action):
+        modes.append(action)
+
+    monkeypatch.setattr(s._sessions, "set_mode", fake_set_mode)
+    asyncio.run(s.pairing_command("reset", None))
+    assert not s.dev.paired
+    assert modes == ["disconnect"]
+
+
+def test_unpair_mid_flow_keeps_the_unit(monkeypatch):
+    """#602: Unpair while a flow runs is a no-op in the SM (EV_RESET outside bonded/error/idle);
+    the daemon must keep the unit's cached state and its target then.
+
+    .. test:: Unpair mid-flow changes nothing
+       :id: T_SERVE_UNPAIR_MID_FLOW_NOOP
+       :links: R_SERVE_UNIT_CHANGE_FORGETS
+    """
+    s, _ = _unit_a_server(monkeypatch)
+    s._pairing.snapshot = lambda: {"state": "scanning", "attempts": 0, "error": None, "address": None}
+    asyncio.run(s.pairing_command("reset", None))
+    assert s.dev.addr == "11:11:11:11:11:11"
+    assert s._last["lighting"]["WakeupTimestamp"] == 6 * 3600
+
+
 def test_bonding_a_different_unit_without_unpair_forgets_the_old_state(monkeypatch):
     """A bond to a NEW identity clears the cache even without an explicit unpair; re-bonding the SAME
     unit keeps it (its config is still that unit's)."""

@@ -112,7 +112,8 @@ def step(ps, ev, arg=0):
         return PairingState(PAIRING, ps.attempts, ERR_NONE), [(ACT_SEND_PASSKEY, arg)]
     if st == PAIRING and ev == EV_PAIR_OK:
         return PairingState(VERIFYING, ps.attempts, ERR_NONE), [(ACT_VERIFY, 0)]
-    if st == PAIRING and ev == EV_PAIR_FAIL:
+    # WAITING_PASSKEY too: a link drop while the user reads the code retries at once (#597)
+    if st in (PAIRING, WAITING_PASSKEY) and ev == EV_PAIR_FAIL:
         att = ps.attempts + 1
         if att < MAX_ATTEMPTS:
             return PairingState(SCANNING, att, ERR_NONE), [(ACT_DISCONNECT, 0), (ACT_START_SCAN, 0)]
