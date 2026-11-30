@@ -463,10 +463,10 @@ struct PairingGuideView: View {
     }
 
     private func cancel() {
-        let pairing = guide.step == .connecting || guide.step == .typeCode
+        let waiting = guide.step.isWaiting  // searching, connecting, typeCode: the transport has work to end
         gen += 1
         guide.cancel()
-        if pairing { Task { await store.cancelPairing() } }
+        if waiting { Task { await store.cancelPairing() } }
     }
 }
 

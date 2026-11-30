@@ -253,7 +253,8 @@ final class CamperStore {
         notifyAlerts()
     }
 
-    /// Posts a local notification for each alert that just appeared (never again while it stays). The
+    /// Posts a local notification for each alert that just appeared (never again while it stays) and
+    /// withdraws the one of each alert that cleared. The
     /// last set is tracked whether or not the switch is on, so turning it on does not replay alerts
     /// already active.
     ///
@@ -261,7 +262,11 @@ final class CamperStore {
     private func notifyAlerts() {
         let alerts = UnitAlertMonitor.alerts(self)
         if alertsEnabled() { alertNotifier?.post(UnitAlertMonitor.rising(from: lastAlertIDs, to: alerts)) }
-        lastAlertIDs = Set(alerts.map(\.id))
+        let now = Set(alerts.map(\.id))
+        // Withdrawn whether or not the switch is on: one posted before it went off may still show.
+        let cleared = lastAlertIDs.subtracting(now)
+        if !cleared.isEmpty { alertNotifier?.withdraw(Array(cleared)) }
+        lastAlertIDs = now
     }
 
     /// One connect attempt and its outcome; it waits out the unit's reconnect cooldown first. No

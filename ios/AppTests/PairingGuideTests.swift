@@ -31,6 +31,19 @@ struct PairingGuideTests {
         #expect(g.step == .openPanel)
     }
 
+    /// Cancel on every waiting step, the search too, has the transport end its work (the scan would
+    /// otherwise run on and make a quick new search answer "busy"); an outcome has nothing to end.
+    ///
+    /// - Test: T_IOS_GUIDE_CANCEL_SCAN
+    /// - Verifies: R_IOS_PAIRING
+    @Test func cancelEndsTheScanToo() {
+        var g = PairingGuide()
+        g.search()
+        #expect(g.step.isWaiting)
+        g.found(.success(Self.units))
+        #expect(!g.step.isWaiting)
+    }
+
     /// The guide runs in the order of R_IOS_PAIRING: (1) open "Gerät verbinden" on the camper panel,
     /// search, pick the unit; (2) the iOS dialog: compare the code with the camper screen and type
     /// it in; (3) done. An iPhone that is already paired skips step 2. Every waiting step can be
