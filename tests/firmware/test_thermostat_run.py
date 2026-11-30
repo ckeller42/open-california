@@ -485,6 +485,7 @@ def test_a_stop_waiting_in_stopping_survives_a_reboot(cli, tmp_path, cut):
     out = run(
         cli, tmp_path, [*BOOT, "ready 1", RUNNING, "tick", f"done {OK}", "now 102000", OFF_HEATER, "tick"]
     )
+    assert submits(out) == ["power off"]  # sent before the last boot, not read back: owed and sent again
     out = run(cli, tmp_path, [*BOOT, "ready 1", RUNNING, "tick", "state"])
     assert state(out)["mode"] == "OFF" and submits(out) == []
 
@@ -509,20 +510,33 @@ def test_a_restored_stop_keeps_the_snapshot_check(cli, tmp_path):
     [
         (["auto"], "AUTO", []),  # the owner's last request is AUTO: the heater is taken over, not stopped
         (["auto", "stop"], "OFF", ["power off"]),  # an OFF after it: the held stop goes out
+        (
+            ["auto", "ign 1"],
+            "OFF",
+            ["power off"],
+        ),  # a refused AUTO: the owner's stop goes out at the next step
     ],
 )
 def test_owner_auto_in_stopping_waits_for_the_link(cli, tmp_path, taps, mode, sent):
     """The owner taps OFF with the link down (STOPPING), then AUTO. The AUTO waits for the link as long as the
-    owner's stop waits (here 60 s, longer than CALI_THERMO_LINK_WAIT_MS) and then gets the entry checks: it
-    replaces the owner's stop. An OFF after the AUTO ends that wait, and the held stop goes out.
+        owner's stop waits (here 60 s, longer than CALI_THERMO_LINK_WAIT_MS) and then gets the entry checks: it
+        replaces the owner's stop, and its record: a reboot then resumes AUTO and sends no stop. An OFF after the AUTO
+    ends that wait, and the held stop goes out; so does it after a refused AUTO.
 
-    .. test:: Thermostat runner: the owner's last request wins in STOPPING
-       :id: T_FW_THERMOSTAT_RUN_STOPPING_LAST_WINS
-       :links: R_FW_THERMOSTAT_RUN
+        .. test:: Thermostat runner: the owner's last request wins in STOPPING
+           :id: T_FW_THERMOSTAT_RUN_STOPPING_LAST_WINS
+           :links: R_FW_THERMOSTAT_RUN
     """
     script = [*STOPPING, "stop", "tick"]
     for i, tap in enumerate(taps):
         script += [f"now {3000 + i * 1000}", tap, "tick"]
-    out = run(cli, tmp_path, [*script, "now 63000", "tick", "ready 1", RUNNING, "now 64000", "tick", "state"])
+    out = run(cli, tmp_path, [*script, "now 63000", "tick", "ready 1", RUNNING, "now 64000", "tick",
+                              "now 66000", "tick", "state"])  # fmt: skip
     st = state(out)
     assert st["mode"] == mode and submits(out)[3:] == sent, (st, submits(out))
+    if mode == "AUTO":
+        out = run(
+            cli, tmp_path, [*SETUP[:-2], RUNNING, "sensor cabin 1700", "tick", "state"]
+        )  # all inputs in
+        st = state(out)
+        assert (st["mode"], st["reason"]) == ("AUTO", "AUTO_RESUMED") and "power off" not in submits(out), st

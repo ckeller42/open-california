@@ -282,20 +282,22 @@ static void step(uint64_t now) {
                       s_out.reason ? s_out.reason : "", cali_thermo_mode_names[S.mode],
                       cali_thermo_heater_names[s_out.status.heater]);
     }
-    {   /* AUTO on (or a resume that waits) is stored, so a boot takes the heater over again; written on a change only */
-        uint8_t want = (uint8_t)(s_on && (S.resume || S.mode == CALI_THERMO_AUTO || S.mode == CALI_THERMO_DEGRADED ||
-                                          S.mode == CALI_THERMO_WAITING));
-        if (want != s_auto_kv && cali_kv_set(CALI_THERMO_AUTO_KEY, &want, 1) == 0) s_auto_kv = want;
-    }
-    /* a stop that waits in STOPPING is stored, so a reboot does not drop it: written when STOPPING begins, erased
-     * once no stop is owed (also not one sent from STOPPING that waits for its readback in OFF) */
+    /* a stop that waits in STOPPING is stored, so a reboot does not drop it: written when STOPPING begins (before
+     * th_auto is cleared: a power cut between the two writes keeps the stop), erased below th_auto once no stop
+     * is owed (also not one sent from STOPPING that waits for its readback in OFF) */
     if (S.mode == CALI_THERMO_STOPPING && !s_stop_kv) {
         th_stop_t r = {TH_STOP_VER, (uint8_t)(S.stop_snapshot.normal != 0), (uint8_t)(S.stop_snapshot.permanent != 0),
                        2, S.stop_snapshot.level};   /* 2 = BATTERY_LOW: a cause not in the table is a safety stop */
         for (size_t k = 0; k < N_STOP_WHY; k++)
             if (S.stop_why && strcmp(S.stop_why, STOP_WHY[k]) == 0) r.why = (uint8_t)k;
         if (cali_kv_set(CALI_THERMO_STOP_KEY, &r, sizeof r) == 0) s_stop_kv = 1;
-    } else if (s_stop_kv && S.mode != CALI_THERMO_STOPPING && !(S.mode == CALI_THERMO_OFF && S.has_pending)) {
+    }
+    {   /* AUTO on (or a resume that waits) is stored, so a boot takes the heater over again; written on a change only */
+        uint8_t want = (uint8_t)(s_on && (S.resume || S.mode == CALI_THERMO_AUTO || S.mode == CALI_THERMO_DEGRADED ||
+                                          S.mode == CALI_THERMO_WAITING));
+        if (want != s_auto_kv && cali_kv_set(CALI_THERMO_AUTO_KEY, &want, 1) == 0) s_auto_kv = want;
+    }
+    if (s_stop_kv && S.mode != CALI_THERMO_STOPPING && !(S.mode == CALI_THERMO_OFF && S.has_pending)) {
         if (cali_kv_erase(CALI_THERMO_STOP_KEY) == 0) s_stop_kv = 0;
     }
     eta_update(now, &in, field(h, nh, "RunningTimeinAction"));
