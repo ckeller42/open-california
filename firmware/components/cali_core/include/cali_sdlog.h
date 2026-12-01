@@ -100,6 +100,9 @@ extern "C" {
 /** @brief The kv key of the seq mark: 4 bytes little-endian, the first seq of the segment the active
  * store writes, saved at each cali_sdlog_open() and segment roll (NVS on the ESP). */
 #define CALI_SDLOG_SEQ_KEY "sdlog_seq"
+/** @brief The highest seq the log writes or accepts: 2^31 - 1, decades of records. A record or a seq
+ * mark above it is corrupt and ignored; at it the log skips every further record (never wraps). */
+#define CALI_SDLOG_SEQ_MAX 0x7fffffffu
 /** @brief The seqs a store may hold above the mark: two segments of the shortest line (more than 32 B;
  * one segment, plus one more for a mark write that was lost at a roll). */
 #define CALI_SDLOG_SEQ_RESERVE ((uint32_t)(2L * CALI_SDLOG_SEGMENT_BYTES / 32L))

@@ -1860,7 +1860,11 @@ so it also counts the seqs of a jump in front of that segment. A jump inside a s
 goes and comes back) is not in `lost`.
 
 Limits: a factory reset erases NVS and with it the mark; the next store then resumes from its own
-segments, as before this rule. A firmware update to this rule does not move a cursor that is
+segments, as before this rule. A failed mark write is logged (`sdlog: seq mark not saved`); at a
+roll the reserve covers it, at a store open it does not. A boot that opens a store and writes no
+record leaves the store at the mark, so the next boot also jumps. `seq` stops at
+`CALI_SDLOG_SEQ_MAX` (2^31 - 1, decades of records): the log then skips each record and never
+wraps to 0. A mark, a record or a segment name above that limit is corrupt and is ignored. A firmware update to this rule does not move a cursor that is
 already above the active store's `seq`: delete the cursor file (`~/.cache/calictl/esp_cursor.json`)
 once. The next run ingests the whole log again and writes identical points for the records it had.
 
@@ -3893,8 +3897,9 @@ collected here. `firmware/README.md` has the human-readable version of the same 
   back when the active store changes, records are queued with only the flash log `ok`, `device.flog`'s
   shape, `/api/log` serves with only the flash log `ok` and refuses with neither store),
   `T_FW_LOG_SEQ_REBOOT` (the same file: `seq` never goes back across reboots with a store change —
-  the NVS `seq` mark — and the esp-ingest paging loop reaches every record; a reboot on the same
-  store keeps `seq` without a gap) and
+  the NVS `seq` mark — and a `since=` paging loop like esp-ingest's reaches every record; a reboot on
+  the same store keeps `seq` without a gap; a mark, record or segment name near 2^32 never wraps
+  `seq`) and
   `T_FW_FLASH_LOG_PARTITION` (`tests/firmware/test_partitions.py`: the `log` partition ends at
   16 MB, nothing overlaps, the field partitions do not move). The LittleFS mount, the format, the store switch in the SD task and a
   power cut on LittleFS, the `none` state with an old partition table and the prune on `/flog` run only on the board; a board run is not yet in the ledger.

@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import subprocess
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -490,7 +491,7 @@ def pull(fetch, since):
 def test_seq_never_goes_back_across_a_reboot_with_a_store_change(cli, dirs):
     """The card logs, the satellite reboots onto the flash log, logs past the card's seq before buspi
     is back, reboots again and the card returns. Each ``run`` is one boot (the kv dir = NVS survives).
-    esp-ingest's single cursor still reaches every record of every store.
+    A single ``since=`` cursor, paged like esp-ingest does, still reaches every record of every store.
 
     .. test:: seq stays monotonic across reboots with a store change (NVS seq mark)
        :id: T_FW_LOG_SEQ_REBOOT
@@ -523,6 +524,38 @@ def test_a_reboot_on_the_same_store_keeps_seq_without_a_gap(cli, dirs):
     assert "OPEN 0 NEXT 11" in run(cli, kv, "boot", "open %s" % log, "fill 9000", "close")
     assert "OPEN 0 NEXT 9011" in run(cli, kv, "boot", "open %s" % log)
     assert [r["seq"] for r in records(log)] == list(range(1, 9011))
+
+
+SEQ_MAX = 0x7FFFFFFF  # cali_sdlog.h CALI_SDLOG_SEQ_MAX
+RESERVE = 2 * SEGMENT // 32  # CALI_SDLOG_SEQ_RESERVE
+
+
+def put_mark(kv, seq):
+    """The NVS seq mark as the host kv store keeps it: le32 length, value, le32 zlib CRC32."""
+    raw = (4).to_bytes(4, "little") + seq.to_bytes(4, "little")
+    (kv / "sdlog_seq.kv").write_bytes(raw + zlib.crc32(raw).to_bytes(4, "little"))
+
+
+def test_an_implausible_seq_mark_or_record_never_wraps_seq(cli, dirs):
+    """A corrupt (or planted) mark, record or segment name near 2^32 is ignored; at the limit the log
+    skips records instead of wrapping seq to 0."""
+    kv, log = dirs
+    put_mark(kv, 0xFFFFFFF0)
+    out = run(cli, kv, "open %s" % log, "close")
+    assert "OPEN 0 NEXT 1" in out and any("seq mark 4294967280 implausible" in ln for ln in out)
+    # a record and a segment above the limit are not ours: recover ignores them (the record is cut)
+    log.mkdir(exist_ok=True)
+    (log / "1.jsonl").write_text('{"seq":1,"boot":1}\n{"seq":4294967294,"boot":1}\n')
+    (log / "4294967290.jsonl").write_text('{"seq":4294967290,"boot":1}\n')
+    put_mark(kv, 1)
+    out = run(cli, kv, "open %s" % log, "close")
+    assert "OPEN 0 NEXT 2" in out and (log / "1.jsonl").read_text() == '{"seq":1,"boot":1}\n'
+    # the largest valid mark: the reserve lands above the limit without a wrap, and nothing is written
+    other = log.parent / "other"
+    put_mark(kv, SEQ_MAX)
+    out = run(cli, kv, "open %s" % other, "fill 2", "close")
+    assert "OPEN 0 NEXT %d" % (SEQ_MAX + RESERVE) in out
+    assert records(other) == []
 
 
 def test_flash_store_ok_queues_records_without_a_card(cli, dirs):

@@ -197,7 +197,7 @@ static int seg_name(const char *name, uint32_t *seq) {
     char *end;
     if (name[0] < '0' || name[0] > '9') return 0;
     unsigned long long v = strtoull(name, &end, 10);
-    if (strcmp(end, ".jsonl") != 0 || v == 0 || v > UINT32_MAX) return 0;
+    if (strcmp(end, ".jsonl") != 0 || v == 0 || v > CALI_SDLOG_SEQ_MAX) return 0;   /* above: not ours */
     *seq = (uint32_t)v;
     return 1;
 }
@@ -302,7 +302,7 @@ static long recover(uint32_t first) {
         pos += (long)n;
         if (complete && whole && strncmp(line, "{\"seq\":", 7) == 0) {
             unsigned long long seq = strtoull(line + 7, NULL, 10);
-            if (seq >= first && seq < UINT32_MAX) {
+            if (seq >= first && seq <= CALI_SDLOG_SEQ_MAX) {   /* above: corrupt, cut like a broken line */
                 s_next = (uint32_t)seq + 1;
                 good = pos;
             }
@@ -323,7 +323,10 @@ static uint32_t mark_get(void) {
     uint8_t b[4];
     size_t n = sizeof b;
     if (cali_kv_get(CALI_SDLOG_SEQ_KEY, b, &n) != CALI_KV_OK || n != sizeof b) return 0;
-    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+    uint32_t v = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+    if (v <= CALI_SDLOG_SEQ_MAX + 1u) return v;   /* + RESERVE cannot wrap */
+    cali_log("sdlog: seq mark %lu implausible, ignored", (unsigned long)v);
+    return 0;
 }
 
 static void mark_set(uint32_t seq) {
@@ -368,6 +371,7 @@ int cali_sdlog_write(const cali_sdlog_rec_t *r) {
     char line[CALI_SDLOG_LINE_MAX];
     int rolled = 0;
     if (!s_f) return -1;
+    if (s_next > CALI_SDLOG_SEQ_MAX) return 0;   /* seq exhausted (never in practice): skip, never wrap */
     int n = cali_sdlog_format(line, sizeof line, s_next, cali_time_boot(), r);
     if (n < 0) return 0;   /* cannot happen (the longest record fits): skip it, keep logging */
     if (s_seg_bytes > 0 && s_seg_bytes + n > CALI_SDLOG_SEGMENT_BYTES) {
