@@ -7,9 +7,9 @@
    BLE stack only through ``cali_transport_t`` (``cali_transport.h``): transport events map to SM
    events per ``docs/business-logic/guided-pairing.md`` "ESP mapping", SM actions become transport
    calls, ``PAIR_TIMEOUT_S`` timeouts come from ``cali_runner_tick``, and every state change is
-   reported (bonded carries the transport's identity address). A link drop during pairing counts
-   as a pairing failure (NimBLE refusing SMP itself emits no encryption change), and a pairing
-   that never completes ends ``error timeout`` instead of hanging. (C comments are not autodoc'd:
+   reported (bonded carries the transport's identity address). A link drop during pairing or while
+   waiting for the passkey counts as a pairing failure (NimBLE refusing SMP itself emits no
+   encryption change), and a pairing that never completes ends ``error timeout`` instead of hanging. (C comments are not autodoc'd:
    this module docstring is the sphinx-needs shim, like ``test_pairing_sm_parity``.)
 
 .. test:: Pairing runner call/state sequences against a fake transport
@@ -133,13 +133,11 @@ def test_a_disconnect_during_pairing_is_a_pairing_failure(fake):
     assert out[-3:] == ["CALL disconnect", "CALL start_scan VWCAMPER", st("scanning", 1)]
 
 
-def test_a_disconnect_while_waiting_for_the_passkey_ends_at_the_timeout(fake):
-    # the SM (Python parity) has no waiting_passkey + EV_PAIR_FAIL transition: the runner does not
-    # invent one; the 60 s passkey timeout ends it instead of a hang
-    out = run(fake, "tick 0", "pair", "FOUND", "CONNECTED", "PASSKEY_REQ", "DISCONNECTED", "tick 59999")
-    assert out[-1] == st("waiting_passkey")
-    out = run(fake, "tick 0", "pair", "FOUND", "CONNECTED", "PASSKEY_REQ", "DISCONNECTED", "tick 60000")
-    assert out[-2:] == ["CALL disconnect", st("error", 0, "timeout")]
+def test_a_disconnect_while_waiting_for_the_passkey_retries_at_once(fake):
+    # #597: a link drop while the user reads the code is a pairing failure like one in pairing:
+    # retry now, not after the 60 s passkey timeout
+    out = run(fake, "tick 0", "pair", "FOUND", "CONNECTED", "PASSKEY_REQ", "DISCONNECTED")
+    assert out[-3:] == ["CALL disconnect", "CALL start_scan VWCAMPER", st("scanning", 1)]
 
 
 def test_three_pairing_failures_end_pairing_failed(fake):

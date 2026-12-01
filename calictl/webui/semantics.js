@@ -472,6 +472,7 @@ function adaptSatellite(body, nowMs) {
       // a planned redial after that hang-up while someone looks (R_FW_BLE_VIEWER_KEEP): a calm gap
       link_redial: !!link.redial,
       sd: dev.sd || null,     // the SD log's card (R_FW_SD_LOG)
+      flog: dev.flog || null, // the internal flash log, used while no card is in (R_FW_FLASH_LOG)
       res: dev.res || null,   // heap / PSRAM / CPU of the satellite itself
       battery: dev.battery || null,   // the CoreS3's own battery (R_FW_BATTERY)
       time: dev.time || null,         // the clock the SD log stamps with (R_FW_TIME)

@@ -401,6 +401,33 @@ def test_unpaired_device_refuses_without_touching_ble(monkeypatch):
         asyncio.run(asyncio.wait_for(dev._session(), 1.0))  # no 3x4 s retry sleep either
 
 
+def test_unpair_during_the_retries_stops_them(monkeypatch):
+    """An unpair sets ``addr`` to the placeholder while a poll is inside ``_session()`` (no lock):
+    the next attempt must refuse, not build a BleakClient for the placeholder."""
+    fake_bleak = types.ModuleType("bleak")
+    made = []
+
+    class _Client:
+        def __init__(self, addr, timeout=None, adapter=None):
+            made.append(addr)
+
+        async def connect(self):
+            dev.addr = device.UNPAIRED_ADDR  # the unpair lands while this attempt runs
+            raise RuntimeError("no answer")
+
+    fake_bleak.BleakClient = _Client
+    monkeypatch.setitem(sys.modules, "bleak", fake_bleak)
+
+    async def _no_sleep(_s):
+        pass
+
+    monkeypatch.setattr(device.asyncio, "sleep", _no_sleep)
+    dev = device.CamperDevice("11:22:33:44:55:66")
+    with pytest.raises(device.ConnectionUnavailable, match="^not paired"):
+        asyncio.run(dev._session())
+    assert made == ["11:22:33:44:55:66"]
+
+
 def test_paired_flag_and_placeholder_constant(monkeypatch, tmp_path):
     monkeypatch.delenv("CALICTL_ADDR", raising=False)
     monkeypatch.setenv("CALICTL_PAIRING_CACHE", str(tmp_path / "missing.json"))

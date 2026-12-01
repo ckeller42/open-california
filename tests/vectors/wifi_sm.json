@@ -1064,6 +1064,67 @@
    ]
   },
   {
+   "id": "replace-while-setup-ap-retrying",
+   "start": [
+    5,
+    1,
+    1,
+    60000,
+    10000,
+    370000
+   ],
+   "steps": [
+    {
+     "ev": 9,
+     "arg": 0,
+     "state": [
+      2,
+      1,
+      2,
+      0,
+      0,
+      0
+     ],
+     "actions": [
+      [
+       3,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    {
+     "ev": 6,
+     "arg": 2,
+     "state": [
+      4,
+      1,
+      1,
+      1000,
+      0,
+      0
+     ],
+     "actions": [
+      [
+       6,
+       2
+      ],
+      [
+       7,
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  {
    "id": "creds-set-while-setup-ap-retrying",
    "start": [
     5,
@@ -1975,32 +2036,6 @@
       0,
       0,
       0
-     ],
-     "actions": []
-    }
-   ]
-  },
-  {
-   "id": "stray-setup-ap-retrying-creds-replace",
-   "start": [
-    5,
-    1,
-    1,
-    60000,
-    10000,
-    370000
-   ],
-   "steps": [
-    {
-     "ev": 9,
-     "arg": 7,
-     "state": [
-      5,
-      1,
-      1,
-      60000,
-      10000,
-      370000
      ],
      "actions": []
     }

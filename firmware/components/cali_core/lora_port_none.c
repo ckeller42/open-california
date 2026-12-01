@@ -46,3 +46,8 @@ void cali_lora_port_setup_request(void) {}
 int cali_lora_port_setup_pending(void) { return 0; }
 
 void cali_lora_port_forgotten(void) {}
+
+int cali_lora_port_at(const char *list) {
+    (void)list;
+    return -1;
+}

@@ -777,11 +777,26 @@ def test_device_path_falls_back_to_the_address_without_a_reported_path():
     assert t._device_path() == "/org/bluez/hci1/dev_C0_FF_EE_CA_11_F0"
 
 
+def _stub_remove_device(monkeypatch, t, error=None):
+    """Stub BlueZ's Adapter1 for remove_bond(): RemoveDevice works, or raises ``error``."""
+
+    class _Adapter:
+        async def call_remove_device(self, path):
+            if error is not None:
+                raise RuntimeError(error)
+
+    async def _iface(path, iface):
+        return _Adapter()
+
+    monkeypatch.setattr(t, "_get_interface", _iface)
+
+
 def test_remove_bond_forgets_the_object_path(monkeypatch, tmp_path):
     monkeypatch.setenv("CALICTL_PAIRING_CACHE", str(tmp_path / "pairing.json"))
     t = BluezTransport()
     t._set_found(_BLEDevice("C0:FF:EE:CA:11:F0", "/org/bluez/hci0/dev_53_B9_AA_7F_BC_C2"))
-    asyncio.run(t.remove_bond())  # the dbus half no-ops off-hardware
+    _stub_remove_device(monkeypatch, t)
+    asyncio.run(t.remove_bond())
     assert t._path is None and t._address is None
     with pytest.raises(RuntimeError):
         t._device_path()
@@ -886,6 +901,32 @@ def test_scan_adoption_is_best_effort_without_a_bus(monkeypatch):
     asyncio.run(t._adopt_known_device())  # must not raise
 
 
+def test_a_failed_remove_device_keeps_the_identity_and_the_cache(monkeypatch, tmp_path):
+    """BlueZ refuses RemoveDevice for a known device: the bond still exists, so remove_bond() must
+    fail (the runner then sends no EV_RESET_DONE) and keep the identity and pairing.json for a
+    retry (#594, like the ESP's remove_bond() != 0)."""
+    cache = tmp_path / "pairing.json"
+    cache.write_text('{"address": "AA:BB:CC:DD:EE:FF"}')
+    monkeypatch.setenv("CALICTL_PAIRING_CACHE", str(cache))
+    t = BluezTransport()
+    t._address = "AA:BB:CC:DD:EE:FF"
+    _stub_remove_device(monkeypatch, t, "org.bluez.Error.Failed")
+    with pytest.raises(RuntimeError):
+        asyncio.run(t.remove_bond())
+    assert cache.exists() and t._address == "AA:BB:CC:DD:EE:FF"
+
+
+def test_remove_device_for_a_device_bluez_no_longer_has_is_a_success(monkeypatch, tmp_path):
+    cache = tmp_path / "pairing.json"
+    cache.write_text('{"address": "AA:BB:CC:DD:EE:FF"}')
+    monkeypatch.setenv("CALICTL_PAIRING_CACHE", str(cache))
+    t = BluezTransport()
+    t._address = "AA:BB:CC:DD:EE:FF"
+    _stub_remove_device(monkeypatch, t, "org.bluez.Error.DoesNotExist: Does Not Exist")
+    asyncio.run(t.remove_bond())
+    assert not cache.exists() and t._address is None
+
+
 def test_remove_bond_can_keep_the_cache(monkeypatch, tmp_path):
     """The in-flow stale-bond drop passes clear_cache=False: pairing.json survives."""
     cache = tmp_path / "pairing.json"
@@ -893,6 +934,7 @@ def test_remove_bond_can_keep_the_cache(monkeypatch, tmp_path):
     monkeypatch.setenv("CALICTL_PAIRING_CACHE", str(cache))
     t = BluezTransport()
     t._address = "AA:BB:CC:DD:EE:FF"
+    _stub_remove_device(monkeypatch, t)
     asyncio.run(t.remove_bond(clear_cache=False))
     assert cache.exists() and t._address is None
 

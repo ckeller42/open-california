@@ -683,6 +683,39 @@ def test_change_network_switches_and_comes_back(station, locale, lang):
         expect(panel).to_be_hidden()
 
 
+def test_a_change_that_never_comes_back_stops_watching(station):
+    """#600: after Switch network the page watches GET /api/wifi until the satellite answers again
+    here. When it never does (it joined the new network, or opened its hotspot) the watch ends after
+    JOIN_WATCH_MS: "No answer from the satellite." and no more polls; the Switching panel with its
+    next steps stays.
+
+    .. test:: The watch of a network change gives up when the satellite never answers again
+       :id: T_UI_WIFI_JOIN_WATCH_ENDS
+       :links: R_FW_WIFI_ROLLBACK
+    """
+    with _settings(station, allow=("ERR_EMPTY_RESPONSE",)) as pg:
+        pg.clock.install()
+        pg.click("#wifi-change")
+        pg.fill("#ssid-name", "minsel")
+        pg.fill("#psk", "test-psk-1234")
+        pg.click("#connect")
+        pg.locator("#wifi-acts button.danger").click()
+        _wait(pg, lambda: station.wifi_posts, "the join POST")
+        station.down = True  # it never comes back at this address
+        gets = []
+        pg.on("request", lambda r: gets.append(1) if r.method == "GET" and "/api/wifi" in r.url else None)
+        msg = pg.locator("#setup-msg")
+        for _ in range(int(150000 / CONSTS["NET_PAGE_POLL_MS"])):  # 150 s of page time
+            pg.clock.run_for(CONSTS["NET_PAGE_POLL_MS"])
+            pg.wait_for_timeout(30)
+        expect(msg).to_have_text("No answer from the satellite.")
+        expect(pg.locator("#wifi-switch")).to_be_visible()
+        n = len(gets)
+        pg.clock.run_for(5 * CONSTS["NET_PAGE_POLL_MS"])
+        pg.wait_for_timeout(300)
+        assert len(gets) == n, "the watch still polls"
+
+
 @pytest.mark.parametrize("locale,lang", LOCALES)
 def test_a_failed_change_says_it_is_back_on_the_old_network(station, locale, lang):
     """PR D: the satellite answers again on the old network with ``reverted`` — the box says the new
@@ -926,3 +959,43 @@ def test_the_hub_card_loads_a_hub_file_and_save_posts_it(station, lora):
         expect(pg.locator("#hub-msg")).to_have_text("Saved")
     assert _posts(station, "/api/hub") == [HUB_FORM]
     assert _posts(station, "/api/experimental") == ([{"lora": True}] if lora else [])
+
+
+def _flog_line(lang, en):
+    if en == "Internal log error":
+        return "Internal log error" if lang == "en" else "Interner Log: Fehler"
+    return "Internal log 4.9 of 9.8 MB free" if lang == "en" else "Interner Log 4,9 von 9,8 MB frei"
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+@pytest.mark.parametrize(
+    "flog,want",
+    [
+        (
+            {"state": "ok", "total_kb": 9984, "free_kb": 5000},
+            ("No SD card", "Internal log 4.9 of 9.8 MB free"),
+        ),
+        ({"state": "error", "total_kb": None, "free_kb": None}, ("No SD card", "Internal log error")),
+        ({"state": "none", "total_kb": None, "free_kb": None}, ("No SD card",)),
+        (None, ("No SD card",)),  # an older firmware without device.flog
+    ],
+)
+def test_storage_row_shows_the_flash_log(station, locale, lang, flog, want):
+    """Without a card, Device status' Storage row adds the satellite's own flash log.
+
+    .. test:: Without a card, the Storage row shows the flash log: free MB with one decimal (DE: comma); state none or no `flog` key leaves the row as before
+       :id: T_FW_FLASH_LOG_UI
+       :links: R_FW_FLASH_LOG
+    """
+    dev = station.fixtures["station"]["/api/state"]["device"]
+    dev["sd"].update(state="absent", total_mb=None, free_mb=None)
+    if flog is None:
+        dev.pop("flog", None)
+    else:
+        dev["flog"] = flog
+    text = " · ".join(tr(w, lang) if w == "No SD card" else _flog_line(lang, w) for w in want)
+    with _open(station, "/", locale=locale) as pg:
+        _device_status(pg)
+        card = pg.locator("#app .card", has=pg.get_by_role("heading", name=tr("Satellite", lang), exact=True))
+        row = card.locator(".row", has=pg.get_by_text(tr("Storage", lang), exact=True))
+        expect(row.locator(".val")).to_have_text(text)
