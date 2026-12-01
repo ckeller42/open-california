@@ -4497,6 +4497,26 @@ def test_restore_restarts_only_after_the_answer_is_sent(web_cli):
     assert other.count(restart) == 1
 
 
+def test_restore_restart_is_never_later_than_10_s(web_cli):
+    """A busy core moves the restart on, but 10 s at most: a slow answer of another request (GET /api/state at
+    1 byte per poll, longer than 10 s) does not hold it off.
+
+    .. test:: POST /api/restore restarts the board 10 s after its answer at the latest, also while the core sends
+       :id: T_FW_RESTORE_RESTART_BOUND
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        ("POST", "/api/restore", _wifi_backup()),
+        "sendmax 1",
+        ("GET", "/api/state"),
+        "kv wifi_ssid",
+    )
+    assert rs[0].status == 200 and len(rs[1].body) > 1100  # over 11 s at 1 byte per 10 ms poll
+    assert other.index("LOG web: restart (none on this build)") < other.index("KV van")
+
+
 def test_restore_of_an_open_network_drops_an_earlier_psk(web_cli):
     """A backup of an open network has wifi_ssid and no wifi_psk. A password typed earlier in the same
     wizard would stay and break the join, so the restore erases wifi_psk.

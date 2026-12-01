@@ -389,7 +389,8 @@
  *   `wifi_ssid` without `wifi_psk` also erases `wifi_psk`), erases `setup_qr`, answers 200
  *   `{"ok":true,"restored":[KEY,...],"skipped":[KEY,...],"bond":"restored"|"other_device"|"none","reboot":true}`
  *   (`skipped`: the bond keys not written; bond keys: a slot of this build, its record size; written only when `dev` is this board, else skipped,
- *   never an error) and calls cali_restart() from cali_web_poll about 1 s after the answer is fully sent.
+ *   never an error) and calls cali_restart() from cali_web_poll about 1 s after the answer is fully sent
+ *   (10 s at the latest).
  *   500 `store` when a write fails (the setup stays pending: try again).
  *   405 for another method. Over the hub: 403 `local_only`.
  *

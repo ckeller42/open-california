@@ -3516,7 +3516,7 @@ async function setupRestore() {
     // the hotspot goes away with the restart: say where the satellite is then (the backup's WiFi)
     let ssid = "";
     try { ssid = new TextDecoder().decode(Uint8Array.from(atob(d.kv.wifi_ssid || ""), (c) => c.charCodeAt(0))); } catch (e) { /* no name */ }
-    if (ssid) msg.append(" " + tf("This hotspot closes: join {ssid} with this phone, then open:", { ssid: ssid }) + " ",
+    if (ssid) msg.append(" " + tf("This hotspot closes: join {ssid} with this phone, then open the address on the satellite's display:", { ssid: ssid }) + " ",
       satLink("http://" + NET_HOSTNAME + ".local"));
   }
   else say(false, r && r.body && r.body.error === "not_fresh" ? "This satellite is set up already: a backup restores only onto a new one." : "Couldn't restore the backup");

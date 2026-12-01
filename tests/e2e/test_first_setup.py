@@ -749,7 +749,11 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
                 lang,
             )
             + " "
-            + tr("This hotspot closes: join {ssid} with this phone, then open:", lang, ssid="HomeNet")
+            + tr(
+                "This hotspot closes: join {ssid} with this phone, then open the address on the satellite's display:",
+                lang,
+                ssid="HomeNet",
+            )
             + " http://calictl-esp.local"
         )
         expect(msg.get_by_role("link")).to_have_attribute("href", "http://calictl-esp.local")
