@@ -3499,14 +3499,25 @@ async function satHubAppFile(close) {
  * satellite then restarts on the backup's WiFi (R_FW_SETTINGS_BACKUP). */
 async function setupRestore() {
   const inp = sqInput("restore-file"), f = inp.files && inp.files[0], msg = sq("restore-msg");
+  const btn = /** @type {HTMLButtonElement} */ (sq("restore-btn"));
   inp.value = "";
+  if (!f || btn.disabled) return;
+  // R_UI_VISIBLE_FAILURES: disabled and saying so while the file is read and sent; enabled again after a failure
+  btn.disabled = true; btn.classList.add("pending");
+  let done = false;
+  try { done = await setupRestoreFile(f, msg); } finally { if (!done) { btn.disabled = false; btn.classList.remove("pending"); } }
+}
+
+/** setupRestore's work: check the file, POST /api/restore, say the result. @param {File} f @param {HTMLElement} msg
+ * @returns {Promise<boolean>} true once the satellite restores (it restarts: the button stays off) */
+async function setupRestoreFile(f, msg) {
   /** @type {any} */
   let d = null;
-  try { d = f && JSON.parse(await f.text()); } catch (e) { /* not JSON: d stays null */ }
-  if (!f) return;
+  try { d = JSON.parse(await f.text()); } catch (e) { /* not JSON: d stays null */ }
   /** @param {boolean} ok @param {string} text */
   const say = (ok, text) => { msg.className = ok ? "note" : "warn"; msg.textContent = T(text); };
-  if (!d || d.format !== "oc-backup/1" || !d.kv || typeof d.kv !== "object") { say(false, "Not a settings backup (oc-backup-….json)"); return; }
+  if (!d || d.format !== "oc-backup/1" || !d.kv || typeof d.kv !== "object") { say(false, "Not a settings backup (oc-backup-….json)"); return false; }
+  say(true, "Sending…");
   /** @type {{status: number, body: any}|null} */
   let r = null;
   try { r = await satFetch("/api/restore", d); } catch (e) { /* r stays null */ }
@@ -3518,8 +3529,10 @@ async function setupRestore() {
     try { ssid = new TextDecoder().decode(Uint8Array.from(atob(d.kv.wifi_ssid || ""), (c) => c.charCodeAt(0))); } catch (e) { /* no name */ }
     if (ssid) msg.append(" " + tf("This hotspot closes: join {ssid} with this phone, then open the address on the satellite's display:", { ssid: ssid }) + " ",
       satLink("http://" + NET_HOSTNAME + ".local"));
+    return true;
   }
-  else say(false, r && r.body && r.body.error === "not_fresh" ? "This satellite is set up already: a backup restores only onto a new one." : "Couldn't restore the backup");
+  say(false, r && r.body && r.body.error === "not_fresh" ? "This satellite is set up already: a backup restores only onto a new one." : "Couldn't restore the backup");
+  return false;
 }
 
 /** The Hub card's inputs: [/api/hub key, label, input type]. */

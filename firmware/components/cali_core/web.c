@@ -1855,7 +1855,7 @@ static const backup_key_t BACKUP_KEYS[] = {
     {CALI_HUB_CFG_KEY, sizeof(cali_hub_cfg_t), sizeof(cali_hub_cfg_t), 0, 0, hub_cfg_blob_ok},
     {CALI_HUB_KEY_KEY, 16, 16, 0, 0, NULL},
     {CALI_LORA_CMD_CTR_KEY, 2, 2, 0, 0xffff, NULL},
-    {"sens_list", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_blob_ok},
+    {"sens_list", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_restore_ok},
     {CALI_THERMO_CFG_KEY, 1, BACKUP_VAL_MAX, 0, 0, cali_thermo_blob_ok},
     FLAG(CALI_THERMO_ON_KEY),
     FLAG(CALI_PW_ON_KEY),
@@ -2138,8 +2138,9 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
     if (pass < 2) return;
     /* the WiFi of the backup joined on the old board: trusted (CALI_WIFI_KEY_OK), so a join that fails at the
      * bench retries instead of dropping it; then the setup is done, as POST /api/setup does */
-    /* a backup of an open network has no wifi_psk: drop one typed earlier in this wizard, or the join fails */
-    if (r.store || ((r.seen & 3) == 1 && cali_kv_erase(CALI_WIFI_KEY_PSK) != 0) ||
+    /* a backup of an open network has no wifi_psk (backup_put leaves out the empty value): store it empty, as
+     * POST /api/wifi does (the boot reads both keys), and over one typed earlier in this wizard */
+    if (r.store || ((r.seen & 3) == 1 && cali_kv_set(CALI_WIFI_KEY_PSK, "", 0) != 0) ||
         ((r.seen & 1) && cali_kv_set(CALI_WIFI_KEY_OK, "1", 1) != 0) || cali_setup_pending_set(0) != 0) {
         cali_log("backup: restore not fully stored");
         SET_CONST(resp, 500, ERR_STORE);

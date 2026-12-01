@@ -304,13 +304,20 @@ int cali_mac(uint8_t mac[6]) {   /* the host fake MAC 02:00:00:00:C0:FE */
  * sets the board's own address, default AA:BB:CC:DD:EE:FF; "devaddr none": unknown) */
 static uint8_t s_dev[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
 static int s_dev_known = 1;
+/* the slot after `prefix` as ble_store_kv.c parses it: decimal digits, no leading zero, nothing after; else -1 */
+static int bond_slot_of(const char *key, const char *prefix) {
+    size_t pl = strlen(prefix);
+    const char *p = key + pl;
+    char *end;
+    if (strncmp(key, prefix, pl) != 0 || *p < '0' || *p > '9' || (p[0] == '0' && p[1])) return -1;
+    long n = strtol(p, &end, 10);
+    return *end || n > 99 ? -1 : (int)n;
+}
 size_t cali_bond_rec_size(const char *key) {
-    int n;
-    char end;
-    if (sscanf(key, "sec_our_%d%c", &n, &end) == 1 || sscanf(key, "sec_peer_%d%c", &n, &end) == 1)
-        return n >= 0 && n < 3 ? 40 : 0;
-    if (sscanf(key, "cccd_%d%c", &n, &end) == 1) return n >= 0 && n < 8 ? 8 : 0;
-    return 0;
+    int n = bond_slot_of(key, "sec_our_") >= 0 ? bond_slot_of(key, "sec_our_") : bond_slot_of(key, "sec_peer_");
+    if (n >= 0) return n < 3 ? 40 : 0;
+    n = bond_slot_of(key, "cccd_");
+    return n >= 0 && n < 8 ? 8 : 0;
 }
 int cali_ble_own_addr(uint8_t out[6]) {
     if (!s_dev_known) return -1;
@@ -319,6 +326,11 @@ int cali_ble_own_addr(uint8_t out[6]) {
 }
 void cali_random(void *buf, size_t len) { memset(buf, 7, len); }   /* a fixed byte: the hotspot password is 14 of one letter */
 uint64_t cali_uptime_ms(void) { return s_now; }
+/* web.c's weak cali_restart, plus the clock it ran at ("RESTART <ms>") */
+void cali_restart(void) {
+    cali_log("web: restart (none on this build)");
+    printf("RESTART %llu\n", (unsigned long long)s_now);
+}
 static int64_t s_epoch_ms;   /* "ntp": the SNTP wall clock (fixed) */
 static int64_t fake_epoch(void) { return s_epoch_ms; }
 const char *cali_fw_version(void) { return "test"; }

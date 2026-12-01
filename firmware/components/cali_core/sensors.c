@@ -240,6 +240,14 @@ static int store(void) { return cali_kv_set(SENS_LIST_KEY, &s_cfg, sizeof s_cfg)
 
 int cali_sensors_blob_ok(const void *raw, size_t n) { return n == sizeof s_cfg && ((const sens_list_t *)raw)->n <= SENS_MAX; }
 
+int cali_sensors_restore_ok(const void *raw, size_t n) {
+    const sens_list_t *l = raw;
+    if (!cali_sensors_blob_ok(raw, n)) return 0;
+    for (int i = 0; i < l->n; i++)
+        if (l->e[i].type >= NTYPES) return 0;   /* load() would drop it: refuse instead of a silent loss */
+    return 1;
+}
+
 /* NVS -> the list; missing or damaged = empty. */
 static void load(void) {
     size_t n = sizeof s_cfg;

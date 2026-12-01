@@ -718,7 +718,7 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
     """A fresh satellite's WiFi step takes the old one's backup file: another file is refused in the page
     (nothing sent); a backup is posted to /api/restore as it is, and the page says what is left to do (pair,
     LoRa) and where the satellite is after the restart (the backup's WiFi, calictl-esp.local). The restore
-    control is a button the keyboard reaches. A satellite that is set up already answers 409 not_fresh, and the page says why.
+    control is a button the keyboard reaches; it is off once a restore succeeded, and on again after a failure. A satellite that is set up already answers 409 not_fresh, and the page says why.
 
     .. test:: The setup wizard restores a settings backup file on a fresh satellite
        :id: T_UX_SETTINGS_RESTORE
@@ -742,6 +742,24 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
         expect(msg).to_have_text(tr("Not a settings backup (oc-backup-….json)", lang))
         expect(msg).to_have_class("warn")
         assert _posts(setup, "/api/restore") == []
+        setup.post_reply["/api/restore"] = (409, {"ok": False, "error": "not_fresh"})
+        _restore_file(pg, backup)
+        expect(msg).to_have_text(
+            tr("This satellite is set up already: a backup restores only onto a new one.", lang)
+        )
+        expect(btn).to_be_enabled()  # a failure: the owner can try again
+        setup.post_reply["/api/restore"] = (
+            200,
+            {"ok": True, "restored": ["wifi_ssid"], "bond": "restored", "reboot": True},
+        )
+        _restore_file(pg, backup)  # the same satellite: the camper pairing came back
+        expect(msg).to_contain_text(
+            tr("Restarting… The camper pairing was kept (the same satellite); set up LoRa again.", lang)
+        )
+        expect(btn).to_be_disabled()  # restored: the satellite restarts, no second restore
+        setup.post_reply.pop("/api/restore")
+        pg.reload()
+        btn = pg.get_by_role("button", name=tr("Restore from backup file", lang), exact=True)
         _restore_file(pg, backup)
         expect(msg).to_have_text(
             tr(
@@ -758,19 +776,6 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
         )
         expect(msg.get_by_role("link")).to_have_attribute("href", "http://calictl-esp.local")
         expect(msg).to_have_class("note")
-        setup.post_reply["/api/restore"] = (
-            200,
-            {"ok": True, "restored": ["wifi_ssid"], "bond": "restored", "reboot": True},
-        )
-        _restore_file(pg, backup)  # the same satellite: the camper pairing came back
-        expect(msg).to_contain_text(
-            tr("Restarting… The camper pairing was kept (the same satellite); set up LoRa again.", lang)
-        )
-        setup.post_reply["/api/restore"] = (409, {"ok": False, "error": "not_fresh"})
-        _restore_file(pg, backup)
-        expect(msg).to_have_text(
-            tr("This satellite is set up already: a backup restores only onto a new one.", lang)
-        )
     assert _posts(setup, "/api/restore") == [backup, backup, backup]
 
 

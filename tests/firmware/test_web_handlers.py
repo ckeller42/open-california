@@ -187,12 +187,12 @@ def drive(cli, lines):
     return resps, other
 
 
-def req(method, path, body=None, headers="", host="calictl-esp.local"):
+def req(method, path, body=None, headers="", host="calictl-esp.local", json_ct=True):
     """One request line for the driver, as the web UI sends it: Host ``host`` (None: no Host header), and with a
-    body Content-Type: application/json unless ``headers`` names one."""
+    body Content-Type: application/json unless ``headers`` names one or ``json_ct`` is false."""
     low = headers.lower()
     text = "%s %s HTTP/1.1\r\n%s%s" % (method, path, "Host: %s\r\n" % host if host else "", headers)
-    if body is not None and "content-type:" not in low:
+    if body is not None and json_ct and "content-type:" not in low:
         text += "Content-Type: application/json\r\n"
     b = text.encode()
     if body is not None:
@@ -4375,6 +4375,10 @@ def test_restore_only_on_a_fresh_board(web_cli):
         _wifi_backup(hub_key=base64.b64encode(bytes(15)).decode()),
         _wifi_backup(sens_list=base64.b64encode(bytes([17]) + SENS_LIST[1:]).decode()),  # 17 entries
         _wifi_backup(sens_list=base64.b64encode(SENS_LIST[:-1]).decode()),
+        _wifi_backup(
+            sens_list=base64.b64encode(SENS_LIST[:1] + b"\x04" + SENS_LIST[2:]).decode()
+        ),  # no type 4
+        _wifi_backup(sec_our_01=base64.b64encode(bytes(40)).decode()),  # a slot with a leading zero
         _wifi_backup(th_cfg=base64.b64encode(bytes(40)).decode()),  # no version this build loads
         _wifi_backup(ph_soc="ZQ=="),  # 101
         _wifi_backup(disp_off="zQ=="),  # -51
@@ -4522,6 +4526,7 @@ def test_restore_restart_is_never_later_than_10_s(web_cli):
     rs, other = script(
         web_cli,
         *_HOTSPOT,
+        "now 1000000",
         ("POST", "/api/restore", _wifi_backup()),
         "sendmax 1",
         ("GET", "/api/state"),
@@ -4529,13 +4534,17 @@ def test_restore_restart_is_never_later_than_10_s(web_cli):
     )
     assert rs[0].status == 200 and len(rs[1].body) > 1100  # over 11 s at 1 byte per 10 ms poll
     assert other.index("LOG web: restart (none on this build)") < other.index("KV van")
+    # the answer goes out within the first polls after 1000000 ms (10 ms each); the restart at its bound
+    (at,) = [int(x.split()[1]) for x in other if x.startswith("RESTART ")]
+    assert 1_000_000 + 10_000 <= at <= 1_000_000 + 10_100
 
 
-def test_restore_of_an_open_network_drops_an_earlier_psk(web_cli):
-    """A backup of an open network has wifi_ssid and no wifi_psk. A password typed earlier in the same
-    wizard would stay and break the join, so the restore erases wifi_psk.
+def test_restore_of_an_open_network_stores_an_empty_psk(web_cli):
+    """A backup of an open network has wifi_ssid and no wifi_psk (the empty value is left out). The restore
+    stores wifi_psk empty, as POST /api/wifi does for an open network (the boot reads both keys), and over a
+    password typed earlier in the same wizard.
 
-    .. test:: POST /api/restore with wifi_ssid and no wifi_psk erases a stored wifi_psk
+    .. test:: POST /api/restore with wifi_ssid and no wifi_psk stores an empty wifi_psk
        :id: T_FW_RESTORE_OPEN_WIFI
        :links: R_FW_SETTINGS_BACKUP
     """
@@ -4546,10 +4555,10 @@ def test_restore_of_an_open_network_drops_an_earlier_psk(web_cli):
         ("POST", "/api/wifi", '{"ssid":"typed","psk":"typed-psk-1"}'),
         ("POST", "/api/restore", body),
         "kv wifi_ssid",
-        "kv wifi_psk",
+        "kvx wifi_psk",
     )
     assert [r.status for r in rs] == [200, 200]
-    assert [x for x in other if x.startswith("KV ")] == ["KV open-van", "KV <missing>"]
+    assert [x for x in other if x.startswith("KV")] == ["KV open-van", "KVX "]  # stored, zero bytes
 
 
 # ---- /api/hub_app: the remote app's file (the van's hub QR text) ------------------------------------------
@@ -4620,7 +4629,7 @@ SECRET_ROUTES = [
 
 @pytest.mark.parametrize("path,body", SECRET_ROUTES)
 @pytest.mark.parametrize(
-    "ct", ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", None]
+    "ct", ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "", None]
 )
 def test_secret_routes_need_a_json_content_type(web_cli, path, body, ct):
     """A cross-site page can send a "simple" POST (text/plain, a form) without a CORS preflight; a JSON
@@ -4630,11 +4639,11 @@ def test_secret_routes_need_a_json_content_type(web_cli, path, body, ct):
        :id: T_FW_SECRET_ROUTES_CONTENT_TYPE
        :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE
     """
-    hdr = "Content-Type: %s\r\n" % ct if ct else "Content-Type:\r\n"
+    hdr = "Content-Type: %s\r\n" % ct if ct is not None else ""  # "": an empty header; None: no header at all
     rs, other = script(
         web_cli,
         *_HOTSPOT if path == "/api/restore" else _full_store(),
-        ("POST", path, body, hdr),
+        ("POST", path, body, hdr, "calictl-esp.local", ct is not None),
         "kv wifi_ssid",
     )
     assert (rs[-1].status, rs[-1].json()) == (415, {"ok": False, "error": "content_type"})

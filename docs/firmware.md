@@ -2908,7 +2908,8 @@ through it, so the app reaches the van from anywhere. Owner setup and operation:
    to the broker over ``wss://`` as the van login, publishes ``oc/<van>/online`` (last will ``0``) and
    the sealed ``/api/state?hub=1`` on ``oc/<van>/state`` (retained, every 30 s), and answers sealed
    requests from ``oc/<van>/req`` on ``oc/<van>/res``. Every frame is AES-128-GCM with the per-van data
-   key that the satellite makes (KV ``hub_key``) and shows only in the hub QR. A replay ring per
+   key that the satellite makes (KV ``hub_key``) and gives out only in the hub QR, its app file and the
+   settings backup (both local only). A replay ring per
    direction and the 120 s time check guard requests; without SNTP time only ``GET`` runs. Over the
    hub only ``GET /api/*`` and ``POST /api/command`` reach the router, every other request answers
    ``403 local_only``. **New data key** (``POST /api/hub_key``, station mode only) replaces the data

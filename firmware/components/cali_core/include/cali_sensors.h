@@ -72,6 +72,14 @@ void cali_sensors_init(void);
 int cali_sensors_blob_ok(const void *raw, size_t n);
 
 /**
+ * @brief The settings restore's check of a sens_list record (R_FW_SETTINGS_BACKUP): cali_sensors_blob_ok, and
+ *        every entry has a sensor type this build knows (load would drop another one).
+ * @param raw The record (its first byte is the entry count). @param n Its length in bytes.
+ * @return 1 it restores, 0 it does not.
+ */
+int cali_sensors_restore_ok(const void *raw, size_t n);
+
+/**
  * @brief Run the window cadence: one window of 5 s every 60 s (or 15 s after a kick) while enabled and no pairing flow runs.
  *
  * With a pairing flow running the scan state is "paused". A busy transport is retried on the next

@@ -195,6 +195,7 @@ let rsCamTimer = null;
 const RS_SCAN_REPEAT_MS = 3000;   // the same code again within this: not acted on again
 const RS_CAM_FRAME_MS = 6000;     // no video frame this long after start(): the camera did not start
 let rsGen = 0;   // +1 by "Remove this van": a step still waiting on TTS then stores nothing
+let rsSaves = 0;   // +1 by every code rsRepairQr saves: an app file read meanwhile is older, it stores nothing
 
 /** @param {Uint8Array} b */
 const rsHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -517,6 +518,7 @@ function rsRepairQr(text) {
   const hq = parseHubQr(text.trim());
   if (hq) {
     if (!hubSaveCfg(hq)) { rsMsg = REMOTE_STORE_MSG; rsRefresh(); return; }
+    rsSaves++;
     rsMsg = "";
     goto("home");
     refreshState(true);
@@ -535,6 +537,7 @@ function rsRepairQr(text) {
   const seam = rsSeam();
   if (seam) cfg.base = seam;
   if (!remoteSave(REMOTE_CFG_KEY, cfg)) { rsMsg = REMOTE_STORE_MSG; rsRefresh(); return; }   // as rsSetupQr: name the storage cause
+  rsSaves++;
   // the van shows this code once it has the keys: a setup still waiting here (a lost confirmation) is over
   try { localStorage.removeItem(REMOTE_SETUP_KEY); } catch (e) { /* storage blocked */ }
   rsMsg = "";
@@ -627,13 +630,13 @@ function rsAppFileCode(d) {
 function rsAppFile() {
   const file = h("input", { type: "file", accept: ".json", id: "rs-appfile", hidden: "" });
   file.onchange = async () => {
-    const f = file.files && file.files[0], gen = rsGen;
+    const f = file.files && file.files[0], gen = rsGen, saves = rsSaves;
     file.value = "";
     if (!f) return;
     /** @type {any} */
     let d = null;
     try { d = JSON.parse(await f.text()); } catch (e) { /* not JSON: d stays null */ }
-    if (gen !== rsGen) return;   // the van was removed while the file was read
+    if (gen !== rsGen || saves !== rsSaves) return;   // the van was removed, or a scan saved a code, while the file was read
     const code = rsAppFileCode(d);
     if (!code) { rsMsg = "Not an app file of the satellite (oc-app-….json)."; rsRefresh(); return; }
     rsRepairQr(code);   // the same path as a scanned van's code
