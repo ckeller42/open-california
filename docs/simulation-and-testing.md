@@ -430,7 +430,7 @@ board bonded to the bench cannot pair with a real unit and keeps only the bench'
 `release` erases the **whole** flash (bond, WiFi, hub, LoRa keys: a new LoRa device needs the
 remote app's "Set up LoRa" again) and flashes a build directory (`flasher_args.json`, as
 `flash_ci.sh` downloads it). It asks for the board's MAC to be typed back first and checks the
-clean state after the boot. Not covered: the camera feed and the Android emulator.
+clean state after the boot. If `flash.sh` fails after the erase, the board stays blank: flash it again. The board is `HIL_PORT` (or `ESP_PORT`), a `/dev/serial/by-id/usb-Espressif_...` path as for `hil.sh`; the script refuses anything else and `/dev/ttyUSB0`. Not covered: the camera feed and the Android emulator.
 `tests/test_esplab_bench.py` runs the script against stubs.
 
 ## Which CI job runs what

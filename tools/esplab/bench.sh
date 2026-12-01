@@ -7,8 +7,8 @@
 #   tools/esplab/bench.sh release BUILD_DIR
 #                                    erase the board's whole flash (bond, WiFi, hub, LoRa keys) and
 #                                    flash BUILD_DIR (flasher_args.json: a CI artifact, flash_ci.sh)
-# Runs on the bench laptop (odelly); the fake unit runs on BENCH_UNIT_HOST. The board is the only
-# Espressif USB-JTAG port, or ESP_PORT. `release` asks for the board's MAC to be typed back, so a
+# Runs on the bench laptop (odelly); the fake unit runs on BENCH_UNIT_HOST. The board is HIL_PORT (or
+# ESP_PORT): a /dev/serial/by-id/usb-Espressif_... path, never /dev/ttyUSB0 (as hil.sh). `release` asks for the board's MAC to be typed back, so a
 # board is never erased by a guess (BENCH_YES=<mac> answers it, for scripts).
 # Not covered: the camera feed and the Android emulator (docs/simulation-and-testing.md).
 set -euo pipefail
@@ -28,12 +28,13 @@ mkdir -p "$STATE"
 
 die() { echo "bench: $*" >&2; exit 1; }
 
-port() {   # the board: ESP_PORT, else exactly one Espressif USB-JTAG port
-    if [ -n "${ESP_PORT:-}" ]; then echo "$ESP_PORT"; return; fi
-    local p=(/dev/serial/by-id/usb-Espressif_USB_JTAG*)
-    [ -e "${p[0]}" ] || die "no Espressif board on USB (or set ESP_PORT)"
-    [ "${#p[@]}" -eq 1 ] || die "${#p[@]} Espressif boards on USB: set ESP_PORT"
-    echo "${p[0]}"
+port() {   # the board: HIL_PORT (else ESP_PORT), like hil.sh: an explicit Espressif by-id path, never /dev/ttyUSB0
+    local p="${HIL_PORT:-${ESP_PORT:-}}"
+    [ -n "$p" ] || die "HIL_PORT is not set: name the board by its /dev/serial/by-id/usb-Espressif_... path"
+    case "$p" in "${BENCH_PORT_DIR:-/dev/serial/by-id}"/usb-Espressif*) ;; *) die "$p is not a /dev/serial/by-id/usb-Espressif_... path" ;; esac
+    [ -e "$p" ] || die "$p does not exist (is the board plugged in?)"
+    [ "$(readlink -f "$p")" != /dev/ttyUSB0 ] || die "$p resolves to /dev/ttyUSB0: never this board"
+    echo "$p"
 }
 
 mac_of() {   # the MAC in a by-id name (..._AA:BB:CC:DD:EE:FF-if00), else empty
@@ -42,7 +43,7 @@ mac_of() {   # the MAC in a by-id name (..._AA:BB:CC:DD:EE:FF-if00), else empty
 
 board_status() {   # the console STATE line: {"address": bond or null, "wifi": {...}, ...}
     # shellcheck disable=SC2086  # ESP_CMD and SSH are command lines on purpose
-    $ESP_CMD "$1" 4 "" status 2>/dev/null | grep -m1 '^STATE ' | cut -c7-
+    $ESP_CMD "$1" 4 "" status 2>/dev/null | grep -m1 '^STATE ' | cut -c7- || true   # no STATE line: empty, the callers say so
 }
 
 unit_addrs() {   # the fake unit's addresses, live (no MAC is kept in this repo): its identity and the controller's
@@ -53,7 +54,8 @@ unit_addrs() {   # the fake unit's addresses, live (no MAC is kept in this repo)
 sensors_pid() {
     local pid
     pid=$(cat "$STATE/sensors.pid" 2>/dev/null) || return 1
-    ps -p "$pid" >/dev/null && echo "$pid"   # root-owned (sudo): kill -0 would say EPERM
+    # root-owned (sudo): kill -0 would say EPERM; a reused pid is not ours (down would sudo-kill it)
+    ps -o args= -p "$pid" 2>/dev/null | grep -q fake_sensors_ble && echo "$pid"
 }
 
 up() {
@@ -66,6 +68,8 @@ up() {
         # shellcheck disable=SC2086,SC2024  # a word list on purpose; the log stays the user's file
         sudo -n nohup python3 "$repo/tools/fake_sensors_ble.py" $SENSORS_ARGS >"$STATE/sensors.log" 2>&1 &
         echo $! >"$STATE/sensors.pid"
+        sleep 1
+        sensors_pid >/dev/null || { rm -f "$STATE/sensors.pid"; die "fake sensors did not start (sudo -n failed? see $STATE/sensors.log)"; }
         echo "fake sensors: started (log $STATE/sensors.log)"
     fi
     status
@@ -96,6 +100,8 @@ status() {
     fake=$(unit_addrs)
     if [ -z "$bond" ]; then
         echo "bond:         none (clean)"
+    elif [ -z "$fake" ]; then
+        echo "bond:         cannot classify (no unit addresses from $UNIT_HOST)"
     elif grep -qxF "$bond" <<<"$fake"; then
         echo "bond:         the bench's fake unit: run 'bench.sh release' before the board goes to the van"
     else

@@ -32,7 +32,8 @@ def bench(tmp_path):
     state = tmp_path / "state.json"
     env = dict(
         os.environ,
-        ESP_PORT=str(port),
+        HIL_PORT=str(port),
+        BENCH_PORT_DIR=str(tmp_path),
         BENCH_STATE=str(tmp_path / "bench"),
         BENCH_SSH=stub(
             tmp_path / "ssh",
@@ -105,3 +106,51 @@ def test_release_erases_then_flashes_the_confirmed_board(bench):
 def test_release_fails_when_the_board_keeps_a_bond(bench):
     p, _ = bench("release", str(bench.build), bond=FAKE_UNIT, BENCH_YES=BOARD)
     assert p.returncode != 0 and "did not report a clean state" in p.stderr
+
+
+def test_status_without_a_console_answer_still_reports(bench, tmp_path):
+    p, _ = bench("status", ESP_CMD=stub(tmp_path / "quiet", "true\n"))  # no STATE line: grep exits 1
+    assert p.returncode == 0, p.stderr
+    assert "no console answer" in p.stdout
+
+
+def test_release_without_a_console_answer_says_so(bench, tmp_path):
+    p, _ = bench("release", str(bench.build), BENCH_YES=BOARD, ESP_CMD=stub(tmp_path / "quiet", "true\n"))
+    assert p.returncode != 0 and "no console answer" in p.stderr
+
+
+def test_port_must_be_an_explicit_espressif_by_id_path(bench, tmp_path):
+    other = tmp_path / "ttyUSB0"
+    other.touch()
+    for port in (str(other), ""):
+        p, calls = bench("status", HIL_PORT=port, ESP_PORT="")
+        assert "esp_cmd" not in calls and "board:" in p.stdout and "usb-Espressif" in p.stdout
+    link = tmp_path / "usb-Espressif_link"
+    link.symlink_to("/dev/ttyUSB0")  # a by-id name that resolves to the forbidden port
+    p, calls = bench("status", HIL_PORT=str(link))
+    assert "esp_cmd" not in calls and "resolves to /dev/ttyUSB0" in p.stdout
+    p, calls = bench("release", str(bench.build), HIL_PORT=str(other), BENCH_YES=BOARD)
+    assert p.returncode != 0 and "esptool" not in calls
+
+
+def test_stale_sensors_pid_is_not_ours_and_not_killed(bench, tmp_path):
+    state = tmp_path / "bench"
+    state.mkdir(exist_ok=True)
+    (state / "sensors.pid").write_text(str(os.getpid()))  # a live process that is not fake_sensors_ble
+    p, calls = bench("status")
+    assert "fake sensors: stopped" in p.stdout
+    stub(tmp_path / "sudo", f'echo "sudo $*" >> {tmp_path / "sudo.log"}\n')
+    bench("down")
+    assert f"kill {os.getpid()}" not in (tmp_path / "sudo.log").read_text()
+
+
+def test_up_fails_when_the_fake_sensors_do_not_start(bench, tmp_path):
+    stub(tmp_path / "sudo", "exit 1\n")
+    p, _ = bench("up")
+    assert p.returncode != 0 and "did not start" in p.stderr
+    assert "fake sensors: started" not in p.stdout
+
+
+def test_no_unit_addresses_is_not_another_unit(bench, tmp_path):
+    p, _ = bench("status", bond=FAKE_UNIT, BENCH_SSH=stub(tmp_path / "ssh_down", "exit 255\n"))
+    assert "cannot classify" in p.stdout and "another unit" not in p.stdout
