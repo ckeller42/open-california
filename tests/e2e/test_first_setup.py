@@ -706,6 +706,79 @@ def test_a_late_hub_answer_after_leaving_the_step_is_harmless(station_pending):
         pg.wait_for_timeout(500)
 
 
+def _restore_file(pg, body, name="oc-backup-van-1.json"):
+    pg.set_input_files(
+        "#restore-file",
+        files=[{"name": name, "mimeType": "application/json", "buffer": json.dumps(body).encode()}],
+    )
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
+    """A fresh satellite's WiFi step takes the old one's backup file: another file is refused in the page
+    (nothing sent); a backup is posted to /api/restore as it is, and the page says what is left to do (pair,
+    LoRa) and where the satellite is after the restart (the backup's WiFi, calictl-esp.local). The restore
+    control is a button the keyboard reaches; it is off once a restore succeeded, and on again after a failure. A satellite that is set up already answers 409 not_fresh, and the page says why.
+
+    .. test:: The setup wizard restores a settings backup file on a fresh satellite
+       :id: T_UX_SETTINGS_RESTORE
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    backup = {"format": "oc-backup/1", "fw": "abcdef12", "kv": {"wifi_ssid": "SG9tZU5ldA=="}}
+    with _page(setup, "/#setup/wifi", locale, allow=("409",)) as pg:  # the not_fresh answer at the end
+        msg = pg.locator("#restore-msg")
+        btn = pg.get_by_role("button", name=tr("Restore from backup file", lang), exact=True)
+        expect(btn).to_have_id("restore-btn")
+        with pg.expect_file_chooser() as fc:  # a real button: the keyboard reaches it and opens the picker
+            btn.focus()
+            pg.keyboard.press("Enter")
+        fc.value.set_files(
+            files=[
+                {"name": "oc-hub.json", "mimeType": "application/json", "buffer": b'{"format": "oc-hub/1"}'}
+            ]
+        )
+        expect(msg).to_have_text(tr("Not a settings backup (oc-backup-….json)", lang))
+        _restore_file(pg, {"format": "oc-hub/1"}, name="oc-hub.json")
+        expect(msg).to_have_text(tr("Not a settings backup (oc-backup-….json)", lang))
+        expect(msg).to_have_class("warn")
+        assert _posts(setup, "/api/restore") == []
+        setup.post_reply["/api/restore"] = (409, {"ok": False, "error": "not_fresh"})
+        _restore_file(pg, backup)
+        expect(msg).to_have_text(
+            tr("This satellite is set up already: a backup restores only onto a new one.", lang)
+        )
+        expect(btn).to_be_enabled()  # a failure: the owner can try again
+        setup.post_reply["/api/restore"] = (
+            200,
+            {"ok": True, "restored": ["wifi_ssid"], "bond": "restored", "reboot": True},
+        )
+        _restore_file(pg, backup)  # the same satellite: the camper pairing came back
+        expect(msg).to_contain_text(
+            tr("Restarting… The camper pairing was kept (the same satellite); set up LoRa again.", lang)
+        )
+        expect(btn).to_be_disabled()  # restored: the satellite restarts, no second restore
+        setup.post_reply.pop("/api/restore")
+        pg.reload()
+        btn = pg.get_by_role("button", name=tr("Restore from backup file", lang), exact=True)
+        _restore_file(pg, backup)
+        expect(msg).to_have_text(
+            tr(
+                "Restarting… then pair with the camper (one passkey: the bond cannot be copied) and set up LoRa again.",
+                lang,
+            )
+            + " "
+            + tr(
+                "This hotspot closes: join {ssid} with this phone, then open the address on the satellite's display:",
+                lang,
+                ssid="HomeNet",
+            )
+            + " http://calictl-esp.local"
+        )
+        expect(msg.get_by_role("link")).to_have_attribute("href", "http://calictl-esp.local")
+        expect(msg).to_have_class("note")
+    assert _posts(setup, "/api/restore") == [backup, backup, backup]
+
+
 STALE_IDLE = '{"state": "idle", "attempts": 0, "error": null, "address": null, "radio_busy": false}'
 
 

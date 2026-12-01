@@ -47,8 +47,9 @@
  *   watergood <ms>   cali_session_water_good_ms() (baseline adopted at; 0 = not this boot)
  *   stamp <ms>       cali_session_last_update_ms()
  *   now <ms>         cali_uptime_ms()
- *   kv <key>         print "KV <value>" or "KV <missing>"
+ *   kv <key>         print "KV <value>" or "KV <missing>"; "kvx <key>" the same in hex ("KVX <hex>")
  *   kvfail 0|1       cali_kv_set fails
+ *   kvfailafter <n>  the next <n> cali_kv_set calls succeed, every later one fails (-1: off)
  *   kvhex <key> <hex>   store <hex> bytes under <key> (e.g. a stale auto-camper debt)
  *   acinit           cali_ac_init (the toggle + debt from the kv store, as at boot)
  *   thinit           cali_thermo_run_init (the thermostat switch + settings from the kv store, as at boot)
@@ -258,11 +259,13 @@ static const char *f_identity(void) { return s_bond ? "C0:FF:EE:CA:11:F0" : NULL
 static const cali_transport_t fake_t = {.has_bond = f_has_bond, .identity = f_identity};
 
 /* ---- the fake platform ---- */
-#define KV_N 12
+#define KV_N 64   /* a whole settings backup (24 keys) + the board's own keys */
 static struct { char key[CALI_KV_KEY_MAX + 1]; char val[1024]; size_t len; int used; } s_kv[KV_N];   /* val: the sens_list blob */
-static int s_kvfail;
+static int s_kvfail, s_kvok_left = -1;
 
 int cali_kv_set(const char *key, const void *buf, size_t len) {
+    if (s_kvok_left == 0) return -1;
+    if (s_kvok_left > 0) s_kvok_left--;
     if (s_kvfail || strlen(key) > CALI_KV_KEY_MAX || len > sizeof s_kv[0].val) return -1;
     size_t i, free_i = KV_N;
     for (i = 0; i < KV_N; i++) {
@@ -297,8 +300,37 @@ int cali_mac(uint8_t mac[6]) {   /* the host fake MAC 02:00:00:00:C0:FE */
     memcpy(mac, M, 6);
     return 0;
 }
+/* the bond store's shape for the settings backup: 3 sec slots of 40 bytes, 8 cccd slots of 8 ("devaddr <12 hex>"
+ * sets the board's own address, default AA:BB:CC:DD:EE:FF; "devaddr none": unknown) */
+static uint8_t s_dev[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+static int s_dev_known = 1;
+/* the slot after `prefix` as ble_store_kv.c parses it: decimal digits, no leading zero, nothing after; else -1 */
+static int bond_slot_of(const char *key, const char *prefix) {
+    size_t pl = strlen(prefix);
+    const char *p = key + pl;
+    char *end;
+    if (strncmp(key, prefix, pl) != 0 || *p < '0' || *p > '9' || (p[0] == '0' && p[1])) return -1;
+    long n = strtol(p, &end, 10);
+    return *end || n > 99 ? -1 : (int)n;
+}
+size_t cali_bond_rec_size(const char *key) {
+    int n = bond_slot_of(key, "sec_our_") >= 0 ? bond_slot_of(key, "sec_our_") : bond_slot_of(key, "sec_peer_");
+    if (n >= 0) return n < 3 ? 40 : 0;
+    n = bond_slot_of(key, "cccd_");
+    return n >= 0 && n < 8 ? 8 : 0;
+}
+int cali_ble_own_addr(uint8_t out[6]) {
+    if (!s_dev_known) return -1;
+    memcpy(out, s_dev, 6);
+    return 0;
+}
 void cali_random(void *buf, size_t len) { memset(buf, 7, len); }   /* a fixed byte: the hotspot password is 14 of one letter */
 uint64_t cali_uptime_ms(void) { return s_now; }
+/* web.c's weak cali_restart, plus the clock it ran at ("RESTART <ms>") */
+void cali_restart(void) {
+    cali_log("web: restart (none on this build)");
+    printf("RESTART %llu\n", (unsigned long long)s_now);
+}
 static int64_t s_epoch_ms;   /* "ntp": the SNTP wall clock (fixed) */
 static int64_t fake_epoch(void) { return s_epoch_ms; }
 const char *cali_fw_version(void) { return "test"; }
@@ -542,6 +574,7 @@ int main(void) {
         else if (strcmp(w, "viewerends") == 0) s_viewer_ends = (int)v;
         else if (strcmp(w, "waterheld") == 0) s_water_held = (int)v;
         else if (strcmp(w, "kvfail") == 0) s_kvfail = (int)v;
+        else if (strcmp(w, "kvfailafter") == 0) s_kvok_left = (int)v;
         else if (strcmp(w, "ctlbusy") == 0) s_ctl_busy = (int)v;
         else if (strcmp(w, "acinit") == 0) cali_ac_init();
         else if (strcmp(w, "thinit") == 0) cali_thermo_run_init();
@@ -580,11 +613,11 @@ int main(void) {
             cali_sdlog_init(put_rec);
         }
         else if (strcmp(w, "kvhex") == 0) {
-            static char hex[1025];   /* the 3rd token whole: a2 holds only 63 chars (th_cfg is 144 bytes) */
-            unsigned char b[512];
+            static char hex[2049];   /* the 3rd token whole: a2 holds only 63 chars (sens_list is 657 bytes) */
+            unsigned char b[1024];
             size_t k = 0;
             memset(hex, 0, sizeof hex);   /* an odd-length token must not decode the previous token's digits */
-            (void)sscanf(line, "%*s %*s %1024s", hex);
+            (void)sscanf(line, "%*s %*s %2048s", hex);
             while (k < sizeof b && hex[2 * k] && sscanf(hex + 2 * k, "%2hhx", &b[k]) == 1) k++;
             (void)cali_kv_set(a1, b, k);
         }
@@ -645,6 +678,16 @@ int main(void) {
                 (void)sscanf(line, "%*s %*s %*s %n", &off);
                 snprintf(s_done_reason, sizeof s_done_reason, "%s", off ? line + off : "");
             }
+        } else if (strcmp(w, "devaddr") == 0) {
+            s_dev_known = strcmp(a1, "none") != 0;
+            for (int i = 0; s_dev_known && i < 6; i++) (void)sscanf(a1 + 2 * i, "%2hhx", &s_dev[i]);
+        } else if (strcmp(w, "kvx") == 0) {   /* kvx <key>: "KVX <hex>" or "KVX <missing>" (binary values) */
+            unsigned char buf[1024];
+            size_t len = sizeof buf;
+            if (cali_kv_get(a1, buf, &len) != CALI_KV_OK) { printf("KVX <missing>\n"); continue; }
+            printf("KVX ");
+            for (size_t i = 0; i < len; i++) printf("%02x", buf[i]);
+            printf("\n");
         } else if (strcmp(w, "kv") == 0) {
             char buf[512];
             size_t len = sizeof buf;

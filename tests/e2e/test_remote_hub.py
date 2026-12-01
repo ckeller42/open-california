@@ -392,6 +392,28 @@ def test_scanning_the_hub_qr_connects_to_the_van(world):
         assert json.loads(pg.evaluate("localStorage.getItem('oc.hub.cfg')"))["key"] == KEY.hex()
 
 
+def test_load_from_file_takes_the_satellites_app_file(world):
+    """The satellite's app file (oc-app-<van>.json, POST /api/hub_app) on "Scan the van's code": "Load from
+    file" is a button the keyboard reaches; the file is applied as the scanned van's code."""
+    broker, _, url, _ = world
+    esp = Sealer()
+    broker.publish("oc/%s/online" % VAN, b"1", retain=True)
+    broker.publish("oc/%s/state" % VAN, esp.seal(1, raw_state()), retain=True)
+    qr = "OCH1*%s*ws://127.0.0.1:%d*qr-user*qr-pass*%s" % (VAN, broker.port, KEY.hex().upper())
+    with _error_gated_page(url + "#remotescan", service_workers="block") as pg:
+        btn = pg.get_by_role("button", name="Load from file", exact=True)
+        expect(btn).to_have_id("rs-appload")
+        with pg.expect_file_chooser() as fc:
+            btn.focus()
+            pg.keyboard.press("Enter")
+        body = json.dumps({"format": "oc-app/1", "code": qr}).encode()
+        fc.value.set_files(
+            files=[{"name": "oc-app-%s.json" % VAN, "mimeType": "application/json", "buffer": body}]
+        )
+        expect(pg.locator("#status")).to_have_text("WLAN · just now")
+        assert broker.logins[0][0][-2:] == ["qr-user", "qr-pass"]
+
+
 def test_the_camera_reads_the_apps_code_then_the_vans_code(world):
     """S1 + G4: the documented hold sequence shows the app's code first. The camera shows the hint and keeps
     scanning, then takes the van's code (OCH1) on the second hold and stops. The screen says what each code is."""

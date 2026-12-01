@@ -195,6 +195,7 @@ let rsCamTimer = null;
 const RS_SCAN_REPEAT_MS = 3000;   // the same code again within this: not acted on again
 const RS_CAM_FRAME_MS = 6000;     // no video frame this long after start(): the camera did not start
 let rsGen = 0;   // +1 by "Remove this van": a step still waiting on TTS then stores nothing
+let rsSaves = 0;   // +1 by every code rsRepairQr saves: an app file read meanwhile is older, it stores nothing
 
 /** @param {Uint8Array} b */
 const rsHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -517,6 +518,7 @@ function rsRepairQr(text) {
   const hq = parseHubQr(text.trim());
   if (hq) {
     if (!hubSaveCfg(hq)) { rsMsg = REMOTE_STORE_MSG; rsRefresh(); return; }
+    rsSaves++;
     rsMsg = "";
     goto("home");
     refreshState(true);
@@ -535,6 +537,7 @@ function rsRepairQr(text) {
   const seam = rsSeam();
   if (seam) cfg.base = seam;
   if (!remoteSave(REMOTE_CFG_KEY, cfg)) { rsMsg = REMOTE_STORE_MSG; rsRefresh(); return; }   // as rsSetupQr: name the storage cause
+  rsSaves++;
   // the van shows this code once it has the keys: a setup still waiting here (a lost confirmation) is over
   try { localStorage.removeItem(REMOTE_SETUP_KEY); } catch (e) { /* storage blocked */ }
   rsMsg = "";
@@ -616,6 +619,33 @@ function rsScanner(onText) {
   return box;
 }
 
+/** The hub QR text in a satellite's app file (POST /api/hub_app: {"format":"oc-app/1","code":"OCH1*…"}), when
+ * parseHubQr takes it; "" for anything else. @param {any} d the parsed file @returns {string} */
+function rsAppFileCode(d) {
+  const code = d && d.format === "oc-app/1" && typeof d.code === "string" ? d.code.trim() : "";
+  return parseHubQr(code) ? code : "";
+}
+
+/** "Load from file" next to the scan: the satellite's oc-app-<van>.json, applied as a scanned van's code. */
+function rsAppFile() {
+  const file = h("input", { type: "file", accept: ".json", id: "rs-appfile", hidden: "" });
+  file.onchange = async () => {
+    const f = file.files && file.files[0], gen = rsGen, saves = rsSaves;
+    file.value = "";
+    if (!f) return;
+    /** @type {any} */
+    let d = null;
+    try { d = JSON.parse(await f.text()); } catch (e) { /* not JSON: d stays null */ }
+    if (gen !== rsGen || saves !== rsSaves) return;   // the van was removed, or a scan saved a code, while the file was read
+    const code = rsAppFileCode(d);
+    if (!code) { rsMsg = "Not an app file of the satellite (oc-app-….json)."; rsRefresh(); return; }
+    rsRepairQr(code);   // the same path as a scanned van's code
+  };
+  const load = h("button", { type: "button", class: "btn", id: "rs-appload" }, T("Load from file"));
+  load.onclick = () => file.click();   // a button, so the keyboard reaches it (a label on a hidden input is not focusable)
+  return h("div", null, h("div", { class: "acts" }, load), file);
+}
+
 /** @param {string} v @param {string} phase @returns {HTMLElement} */
 function rsBuild(v, phase) {
   const msg = h("p", { class: "warn", id: "rs-msg", "aria-live": "polite" });
@@ -623,7 +653,7 @@ function rsBuild(v, phase) {
   if (v === "remotescan")
     return card(h("p", null, T("On the satellite, tap the screen once to light it, then hold it 3 s, and again, until “The van's code” shows (without a remote hub: the LoRa code), then scan it here.")),
       h("p", { class: "note" }, T("The first code opens the app's web address (to install the app); the second is the van's code to scan in the app.")),
-      rsScanner(rsRepairQr), msg);
+      rsScanner(rsRepairQr), h("p", { class: "note" }, T("Or load the app file from the satellite's page (Remote hub › Download app file).")), rsAppFile(), msg);
   if (v === "remoteremove") {
     const ok = satBtn(T("Remove"), "danger"), no = satBtn(T("Cancel"));
     ok.onclick = rsRemove;
