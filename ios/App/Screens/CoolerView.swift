@@ -134,9 +134,11 @@ struct CoolerView: View {
                                 ])
                         })
                 }
-                ControlRow(disabledBecause: on ? "Switch the refrigerator box off first" : nil) {
+                ControlRow(hint: on ? "Switch the refrigerator box off first" : nil) {
                     TimerButtons(label: Text("Timer")) {
+                        // The server refuses only timer_set and timer_start while the box is on; cancelling stays possible.
                         Button("Start timer") { run(Self.timerStart, confirm: [notVerified("Start timer")]) }
+                            .disabled(on)
                             .accessibilityIdentifier("cooler.timerStart")
                         Button("Cancel timer") { run(Self.timerCancel, confirm: [notVerified("Cancel timer")]) }
                             .accessibilityIdentifier("cooler.timerCancel")
