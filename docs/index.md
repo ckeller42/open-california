@@ -36,6 +36,7 @@ howto-remote-hub
 hardware
 protocol
 firmware
+thermostat-controller
 ios-app
 ios-app-radio-checklist
 ios-app-siri-checklist

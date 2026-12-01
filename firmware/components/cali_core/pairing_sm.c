@@ -1,4 +1,4 @@
-/* pairing_sm.c — line-for-line transcription of calictl/pairing.py's step() (Python lines 49-92).
+/* pairing_sm.c — line-for-line transcription of calictl/pairing.py's step().
  * Keep both in lock-step; the parity test (tests/firmware/test_pairing_sm_parity.py) replays the
  * same golden vectors (tests/vectors/pairing.json) through this and the Python original.
  */
@@ -35,7 +35,7 @@ int cali_pair_step(cali_pair_state_t *ps, uint8_t ev, uint32_t arg, cali_pair_ac
     if (st == PAIR_PAIRING && ev == PAIR_EV_PASSKEY_REQUESTED) { set(ps, PAIR_WAITING_PASSKEY, ps->attempts, PAIR_ERR_NONE); return 0; }
     if (st == PAIR_WAITING_PASSKEY && ev == PAIR_EV_PASSKEY_ENTERED) { set(ps, PAIR_PAIRING, ps->attempts, PAIR_ERR_NONE); return emit(o, 0, PAIR_ACT_SEND_PASSKEY, arg); }
     if (st == PAIR_PAIRING && ev == PAIR_EV_PAIR_OK) { set(ps, PAIR_VERIFYING, ps->attempts, PAIR_ERR_NONE); return emit(o, 0, PAIR_ACT_VERIFY, 0); }
-    if ((st == PAIR_PAIRING && ev == PAIR_EV_PAIR_FAIL) || (st == PAIR_CONNECTING && ev == PAIR_EV_CONNECT_FAIL)) {
+    if (((st == PAIR_PAIRING || st == PAIR_WAITING_PASSKEY) && ev == PAIR_EV_PAIR_FAIL) || (st == PAIR_CONNECTING && ev == PAIR_EV_CONNECT_FAIL)) {
         uint8_t att = ps->attempts + 1, err = ev == PAIR_EV_PAIR_FAIL ? PAIR_ERR_PAIR : PAIR_ERR_CONNECT;
         if (att < PAIR_MAX_ATTEMPTS) { set(ps, PAIR_SCANNING, att, PAIR_ERR_NONE); return emit(o, emit(o, 0, PAIR_ACT_DISCONNECT, 0), PAIR_ACT_START_SCAN, 0); }
         set(ps, PAIR_ERROR, att, err); return emit(o, 0, PAIR_ACT_DISCONNECT, 0);

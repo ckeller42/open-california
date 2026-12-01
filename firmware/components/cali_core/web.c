@@ -373,6 +373,8 @@ static void api_state(const cali_http_req_t *req, cali_http_resp_t *resp) {
     cali_time_json(&j, diag);
     cali_json_key(&j, "sd");   /* the SD log (R_FW_SD_LOG) */
     cali_sdlog_json(&j, diag);
+    cali_json_key(&j, "flog");   /* the flash log, no card (R_FW_FLASH_LOG) */
+    cali_sdlog_flog_json(&j);
     if (diag) {
         cali_json_key(&j, "res");
         res_json(&j);

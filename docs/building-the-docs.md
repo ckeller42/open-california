@@ -16,7 +16,10 @@ and simply shows an empty `incoming` — check `needs.json` for that.
 The firmware C API pages need `doxygen` (1.9.8 in the CI image) on the PATH: Breathe reads its XML
 from `firmware/_doxygen/xml`, and `docs/build_site.sh` runs `doxygen firmware/Doxyfile` first.
 Without sphinx and doxygen on the machine, `tools/ci.sh docs` builds the same site in the `oc-docs`
-Docker image (`docs/Dockerfile`) and ends with `site -> docs/_build/site`.
+Docker image (`docs/Dockerfile`) and ends with `site -> docs/_build/site`. It pulls the image from
+GHCR (`ghcr.io/ckeller42/open-california/oc-docs`, published by `.github/workflows/images.yml`) when
+`docs/Dockerfile` and `docs/requirements.txt` equal those of the commit that the image was built
+from, and builds it locally otherwise.
 
 ```sh
 tools/ci.sh docs                         # Docker: doxygen + the -W site build
@@ -35,14 +38,14 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
 
 - **On every pull request:** the `docs` job in `.github/workflows/ci.yml` runs
   `sh docs/build_site.sh docs/_build/html` (both builds, `-W`) with `docs/requirements.txt` on
-  Python 3.12, so a `sphinx -W` failure (a broken `:links:`, a bad cross-reference, a new page
+  Python 3.13, so a `sphinx -W` failure (a broken `:links:`, a bad cross-reference, a new page
   missing from a toctree) fails the PR instead of first showing up after merge. It only builds;
   nothing is published from a PR. The default `tools/ci.sh` gate does not build the docs — run
   `tools/ci.sh docs` (or `sh docs/build_site.sh` where sphinx and doxygen are installed) locally.
 - **On `main`:** `.github/workflows/docs.yml` runs on a push to `main` that touches `docs/**`,
   `calictl/**`, `tests/**`, `firmware/components/cali_core/include/**`, `firmware/Doxyfile`, `tools/gen_c_dict.py`, `tools/gen_codec_vectors.py` or the workflow itself (plus a manual `workflow_dispatch`).
 - **Deploy:** its `build` job runs `sh docs/build_site.sh docs/_build/html` (both builds, `-W`) with
-  `docs/requirements.txt` on Python 3.12, uploads the result as a Pages artifact, and the `deploy`
+  `docs/requirements.txt` on Python 3.13, uploads the result as a Pages artifact, and the `deploy`
   job publishes it with `actions/deploy-pages` to <https://ckeller42.github.io/open-california/>.
 - **Mermaid** renders in the browser, so `-W` does not catch a broken diagram;
   `tests/test_mermaid_syntax.py` (in the normal pytest run) lints the ```` ```mermaid ```` fences
@@ -55,6 +58,36 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   current build and no CI-rendered copy is committed to `main` (only the hand-made shots —
   `phone-setup/`, the ESP display frames — live in `main`). The coverage badge JSON lives on the
   `badges` branch the same way.
+
+`````{spec} The docs build and its deploy
+:id: S_DOCS_BUILD_SEQ
+:links: R_DIAGRAMS_LINKED
+
+```mermaid
+sequenceDiagram
+participant GH as GitHub
+participant J as docs job (PR) or docs.yml build (main)
+participant S as docs/build_site.sh
+participant P as GitHub Pages
+GH->>J: pull_request, or a push to main on the docs and code paths
+J->>J: pip install -r docs/requirements.txt, apt install doxygen
+J->>J: PR only: tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+J->>S: sh docs/build_site.sh docs/_build/html
+S->>S: doxygen firmware/Doxyfile (the C API XML for Breathe)
+S->>S: python -m tools.swift_needs (ios-needs.json)
+S->>S: sphinx -b html -W docs (the product docs)
+S->>S: sphinx -b html -W -t evidence docs (the lab notes)
+S->>S: copy the evidence build into business-logic/
+alt main
+  J->>P: upload-pages-artifact, then the deploy job: deploy-pages
+else pull request
+  J-->>GH: pass or fail only, nothing is published
+end
+```
+`````
+
+Source: `docs/build_site.sh`, `.github/workflows/ci.yml` job `docs`, `.github/workflows/docs.yml`
+jobs `build` and `deploy`.
 
 ## Glossary
 
@@ -92,6 +125,39 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   ```` ```{eval-rst} ```` blocks) so its needs are collected.
 - `needs_id_required = True` — every need must have an explicit ID.
 - Verify a trace resolved: `needs.json` → the req's `links_back` lists its test.
+
+## Diagrams and requirements
+
+Every Mermaid diagram of a product page sits in a `spec` need with `:links:` to the `R_` ids it
+shows, so each requirement page lists its diagrams as backlinks. Wrap the fence in a longer one,
+and name the requirement ids at the step or transition they cover:
+
+`````markdown
+````{spec} OTA update states
+:id: S_FW_OTA_STATES
+:links: R_FW_OTA
+
+```mermaid
+stateDiagram-v2
+    IDLE --> CHECKING: check or install (R_FW_OTA)
+```
+````
+`````
+
+Name the need `S_<AREA>_<THING>_SEQ`, `_STATES` or `_FLOW`. Never invent an `R_` id silently: a diagram
+that shows behaviour no requirement covers waits for its requirement, or the author proposes a new
+id visibly (a sentence under it: "Proposed with the diagram work; needs owner review.") and lists it
+in the PR description for the owner. `sphinx -W` fails on a
+link to an unknown id. The lab notes in `docs/business-logic/` are out of scope: the evidence
+build has no requirements to link.
+
+`tools/check_diagram_reqs.py` fails on a diagram outside a linked need, and on a docs tree
+without any diagram. The docs job of CI and `tests/test_diagram_reqs.py` run it:
+
+```sh
+python3 tools/check_diagram_reqs.py docs --exclude superpowers,business-logic
+python3 tools/check_diagram_reqs.py --self-test
+```
 
 ## Firmware C API
 

@@ -21,6 +21,11 @@ LoRaWAN
   few dozen bytes every 11 minutes (SF7) to every 4.8 hours (SF12), within a daily airtime budget. See {doc}`firmware`
   ("LoRaWAN telemetry").
 
+Flash log
+  The satellite's log in its own flash, while no SD card is usable: the same records as the SD log, in
+  the LittleFS partition `log` (`R_FW_FLASH_LOG`). Only a USB flash adds the partition; a satellite
+  updated only over WiFi shows the state `none`. See {doc}`firmware` ("Flash log").
+
 Storage Integration
   The Things Stack's built-in store of a device's uplink messages, with the decoded payload; an app
   reads them back over its HTTP API. The phone reads the satellite's LoRa telemetry from it. See {doc}`firmware`
@@ -342,6 +347,17 @@ time-sync.target
   `systemd-time-wait-sync` makes it mean "the clock is synchronised", bounded to two minutes so a
   van without internet still starts them.
 
+Instant Readout
+  Victron's Bluetooth advert with live values (voltage, current, power). The values are encrypted
+  with AES-128 in CTR mode; the owner reads the 32-digit key in the VictronConnect app. The satellite
+  decodes it for the SmartSolar MPPT and the Battery Sense (`R_FW_SENSORS`). See {doc}`firmware`
+  ("External sensors").
+
+Sensor alias
+  The name the owner gives an external sensor (1 to 16 characters of a-z, 0-9, `-` and `_`). It is
+  the key of the sensor in `/api/state` `ext` and the `dev` of its log record. The default is the
+  sensor type's id, for the first sensor of a type only.
+
 Reference thermometer
   The Govee thermometer the cabin thermostat regulates on, chosen on the thermostat card. A backup
   thermometer takes over when it is lost.
@@ -349,6 +365,22 @@ Reference thermometer
 AUTO (thermostat)
   The cabin thermostat's running state. It starts on the owner's tap, keeps the cabin at the target
   by changing the air heater's level, and ends on a fault, a foreign change or the end of the run.
+
+PI controller
+  A controller whose demand is a proportional part (the error times a gain) plus an integral part (the
+  accumulated error). The thermostat is one. See {doc}`thermostat-controller`.
+
+Lead
+  The thermostat judges the cabin by its temperature a few minutes ahead (the rate times five minutes),
+  so it steps down before the cabin reaches the target. See {doc}`thermostat-controller`.
+
+Anti-windup
+  A rule that freezes the integral part while the demand is already outside the level range, so
+  it does not grow without limit. See {doc}`thermostat-controller`.
+
+Bumpless
+  A change of an input or a mode that does not make the demand jump: the integral part absorbs the
+  difference. See {doc}`thermostat-controller`.
 
 Outside compensation
 Feed-forward

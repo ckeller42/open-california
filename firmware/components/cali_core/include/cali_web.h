@@ -162,6 +162,7 @@
  *            "ota":{"state","available_sha","progress_pct","error","channel","verify"},
  *            "time":{"source","synced","boot","up" [diag]},
  *            "sd":{"state","total_mb","free_mb","last_seq" [diag],"dropped"},
+ *            "flog":{"state","total_kb","free_kb"} (the flash log, R_FW_FLASH_LOG),
  *            "res":{"heap_free_kb","heap_min_kb","psram_free_kb","cpu_pct"} [diag],
  *            "battery":{"pct","mv","usb","charging","runtime_min"},
  *            "auto_camper":{"enabled":<bool>,"state":"idle"|"armed"|"restoring"},

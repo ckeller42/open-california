@@ -7,14 +7,14 @@ sensor scan windows (one a minute), which run while a verdict is pending even wi
 off — the firmware here never turns the sensors on.
 
 The decision table itself (every input, the shipped 1 / 15 / 40 / 5 min): ``test_ota.py``. The
-bootloader side (an unconfirmed image rolls back on the next reset) is ESP-only: the bench run.
+bootloader side (an unconfirmed image rolls back on the next reset): ``test_qemu_boot.py``.
 """
 
 import pytest
 
 from .test_host_e2e import _pair
 
-pytestmark = [pytest.mark.xdist_group("firmware-host-build"), pytest.mark.linux_only]
+pytestmark = pytest.mark.linux_only
 
 # min 0, T 10 min (never reached here), W 30 s, gone 90 s (> the 60 s between two scan windows)
 VERIFY = "otaverify 0 600000 30000 90000"

@@ -42,6 +42,10 @@ The system boundary is the `calictl` daemon plus its optional ESP32 satellite. E
 an external neighbour. The camper unit serves several BLE centrals at once: the daemon on buspi,
 the ESP satellite and the vendor app on the owner's phone were connected to it at the same time.
 
+````{spec} System context
+:id: S_ARCH_CONTEXT_FLOW
+:links: R_SERVE_NO_BLE, R_UI_REMOTE_APP, R_FW_LORA
+
 ```mermaid
 flowchart TB
   owner(["Owner<br/>operates the camper"])
@@ -72,6 +76,7 @@ flowchart TB
   class sys,esp system
   class unit,app,graf,idb,tts ext
 ```
+````
 
 - **Camper unit**
   - *Interface:* BLE GATT characteristics, `1003` {term}`liveness heartbeat <Heartbeat>` for writes
@@ -119,6 +124,10 @@ installed on the reference van, so they are verified statically only.
 
 ### Containers
 
+````{spec} Containers
+:id: S_ARCH_CONTAINERS_FLOW
+:links: R_FW_CONTROL_API, R_FAKE_UNIT_FIDELITY
+
 ```mermaid
 flowchart TB
   owner(["Owner"])
@@ -149,6 +158,7 @@ flowchart TB
   class daemon,webui,cli,esp,tools container
   class unit,idb,graf ext
 ```
+````
 
 - **calictl daemon**
   - *Technology:* Python 3.11+, `asyncio`, `bleak`
@@ -171,6 +181,10 @@ off-the-shelf components. They are drawn grey because this repository configures
 implement them.
 
 ### Components of the daemon
+
+````{spec} Components of the daemon
+:id: S_ARCH_COMPONENTS_FLOW
+:links: R_SESSION_SUPERVISOR, R_POST_WRITE_CHECK, R_PAIRING_SM, R_PAIRING_RUNNER, R_WATER_STALE_GUARD
 
 ```mermaid
 flowchart LR
@@ -207,6 +221,7 @@ flowchart LR
   serve --> postcheck
   pairing --> device
 ```
+````
 
 Rules that shape these dependencies:
 
@@ -221,6 +236,10 @@ Rules that shape these dependencies:
 
 ### Data flow: how a byte becomes a signal
 
+````{spec} Data flow from byte to signal
+:id: S_ARCH_DATAFLOW_FLOW
+:links: R_DICT_SINGLE_SOURCE, R_CODEC_XLANG_PARITY, R_PLAUSIBILITY_ANCHORS
+
 ```mermaid
 flowchart LR
   U[("Camper unit<br/>BLE GATT")] -->|raw frames| DECODE
@@ -234,6 +253,7 @@ flowchart LR
   DICT -. every field needs a decision .-> GUARD[["tests/test_signal_coverage<br/>+ tools.audit_signals"]]
   CAT -. CI fails on drift .-> GUARD
 ```
+````
 
 (How `dictionary.yaml` came to exist — extraction from the vendor app with `tools/extract_protocol` —
 is a one-time reverse-engineering *process*, not part of this runtime picture; it is documented in
@@ -331,15 +351,20 @@ Two runtime behaviours matter for every scenario:
 
 ### The control write path
 
+````{spec} The control write path
+:id: S_ARCH_WRITE_PATH_FLOW
+:links: R_CONTROL_INT_RANGE, R_ACTUATE_ARM, R_POST_WRITE_CHECK
+
 ```mermaid
 flowchart LR
   CLI["calictl set cooler power on"] --> BUILD["control.BUILDERS[fn]<br/>(full-packet frame,<br/>unchanged fields = sentinel)"]
   WEB["web UI POST /api/command"] --> BUILD
-  BUILD --> ENC["protocol.encode<br/>(validates width + CONTROL_RANGES)"]
-  ENC --> ACT["device.actuate<br/>(under serve's asyncio.Lock)"]
+  BUILD --> ENC["protocol.encode<br/>(validates width + CONTROL_RANGES)<br/>R_CONTROL_INT_RANGE"]
+  ENC --> ACT["device.actuate<br/>(under serve's asyncio.Lock)<br/>R_ACTUATE_ARM"]
   ACT --> UNIT[("Camper unit<br/>char 1101/1201/1501/…")]
-  ACT --> RB["read state char back<br/>→ report OK / NOT APPLIED"]
+  ACT --> RB["read state char back<br/>→ report OK / NOT APPLIED<br/>R_POST_WRITE_CHECK"]
 ```
+````
 
 `control.py` builds a **full-packet** frame — every field is resent, and every field the command does
 not target carries the app's own leave-unchanged value (2-bit fields `3`, lighting zones `14`, and so
@@ -351,17 +376,50 @@ before anything is written. `device.actuate` then writes the frame while the `10
 the firmware's arm gate. Actuation is **one-shot arm**: the load {term}`latches <Latch>`, so the heartbeat
 only needs to span the write window:
 
+````{spec} One-shot arm of a control write
+:id: S_ARCH_ONE_SHOT_ARM_STATES
+:links: R_ACTUATE_ARM, R_POST_WRITE_CHECK, R_PERSISTENT_SESSION
+
 ```mermaid
 stateDiagram-v2
-  [*] --> Disconnected
-  Disconnected --> Connected: connect + handshake + subscribe-all
-  Connected --> Armed: start 1003 heartbeat (+1 BE at 0.6 s)
-  Armed --> Written: write control frame (with response)
-  Written --> Latched: unit acts — load holds
-  Latched --> Idle: stop heartbeat + disconnect
-  Idle --> [*]
-  note right of Latched: one-shot arm, not a dead-man — the load stays on after the heartbeat stops
+  [*] --> Connecting : actuate (CLI, one session)
+  [*] --> Writing : persistent session (arm=False), heartbeat already ticking
+  Connecting --> Failed : 3 tries without a link, ConnectionUnavailable
+  Connecting --> Failed : not paired
+  Connecting --> Handshake : connected
+  Handshake --> Armed : version and auth reads, subscribe-all, heartbeat starts
+  Armed --> Writing : ARM_DELAY_S passed (R_ACTUATE_ARM)
+  Writing --> Writing : preface, frame, follow after FOLLOW_DELAY_S
+  Writing --> Cleanup : a write raises
+  Writing --> Cleanup : no state char or verify off
+  Writing --> Readback : all frames written
+  Readback --> Cleanup : SETTLE_S, state char read and decoded (R_POST_WRITE_CHECK)
+  Readback --> Cleanup : the read raises
+  Cleanup --> [*] : heartbeat stopped, disconnect (CLI path only)
+  Failed --> [*]
+  note right of Cleanup
+    one-shot arm, not a dead-man: the unit's load stays on after the heartbeat stops
+  end note
 ```
+````
+
+Source: `calictl/device.py: Device.actuate()`, `_session()`, `_arm()`, `_handshake()`,
+`_actuate_on()`. A weak handshake (fewer than 2 auth reads or no subscription) only logs a warning
+and writes anyway. The web UI's writes go through the persistent session (`arm=False`): no handshake,
+no new heartbeat and no disconnect.
+
+| State | Event | Next state | Side effects |
+|---|---|---|---|
+| `Connecting` | not paired | `Failed` | `ConnectionUnavailable` at once, nothing scanned |
+| `Connecting` | 3 connect tries fail (4 s apart, an optional adapter reset after the first) | `Failed` | `ConnectionUnavailable` |
+| `Handshake` | the reads and the subscribe ran (errors only counted) | `Armed` | the heartbeat task starts; a weak handshake logs a warning |
+| `Armed` | `ARM_DELAY_S` | `Writing` | none |
+| `Writing` | each frame written with response | `Writing` or `Readback` | a write error raises |
+| `Readback` | `SETTLE_S`, then the state char read | `Cleanup` | the decoded state is returned |
+| `Cleanup` | always (`finally`) | end | heartbeat stopped; the CLI path disconnects |
+
+Invariants: a control frame is never written before the heartbeat ran `ARM_DELAY_S` on a cold
+session; the heartbeat always stops, also after an error.
 
 The state-char **readback is a write-through echo, never proof of actuation** — trust a human at the
 device, or the unit's genuine `1502` notifications. Full per-step sequence diagrams (the table in section 6: connect,
@@ -372,6 +430,10 @@ recipes and per-feature history in
 [`control-and-actuation.md`](https://ckeller42.github.io/open-california/business-logic/control-and-actuation.html).
 
 ## 7. Deployment view
+
+````{spec} Deployment
+:id: S_ARCH_DEPLOYMENT_FLOW
+:links: R_BUSPI_DEPLOY, R_SERVE_STATE_CACHE
 
 ```mermaid
 flowchart TB
@@ -399,6 +461,7 @@ flowchart TB
   idb -.->|replication, see buspi-config| cloud
   tail -->|HTTPS| unitsvc
 ```
+````
 
 - **buspi**
   - *What runs there:* the `calictl serve` unit, InfluxDB, Grafana

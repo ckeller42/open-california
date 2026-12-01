@@ -32,6 +32,9 @@ for this step.
 ## 2. Flash it
 
 Plug the CoreS3 into the computer with the USB-C cable. Then use **one** of these two ways.
+Both ways write the full image. It also writes the partition table with the `log` partition, where
+the satellite keeps its log while no SD card is fitted (the {term}`flash log`; an update over WiFi
+cannot add it).
 
 ### In the browser (Chrome or Edge)
 
@@ -64,6 +67,10 @@ again. Afterwards press reset once more to start the new firmware.
 
 Who does what, from the download to the first screen.
 
+````{spec} First flash of the satellite
+:id: S_HOWTO_ESP_FIRST_FLASH_SEQ
+:links: R_FW_FIRST_FLASH, R_FW_WIFI_PROVISION
+
 ```mermaid
 sequenceDiagram
 actor O as Owner
@@ -80,6 +87,7 @@ E->>E: boot, no saved WiFi
 E-->>O: screen: WiFi QR, calictl-esp-XXXX, hotspot password
 
 ```
+````
 
 ## 3. Next steps
 

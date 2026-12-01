@@ -96,6 +96,20 @@
       "steps": [
         {"ev": 13, "state": [4, 0, 0], "actions": []}
       ]
+    },
+    {
+      "id": "link-drop-in-waiting-passkey-retries",
+      "start": [3, 0, 0],
+      "steps": [
+        {"ev": 6, "state": [1, 1, 0], "actions": [[7, 0], [0, 0]]}
+      ]
+    },
+    {
+      "id": "link-drop-in-waiting-passkey-exhausted",
+      "start": [3, 2, 0],
+      "steps": [
+        {"ev": 6, "state": [7, 3, 2], "actions": [[7, 0]]}
+      ]
     }
   ]
 }

@@ -29,6 +29,7 @@ from tests.firmware.api_shape import (
     ENERGY_KEYS,
     EXPERIMENTAL_KEYS,
     EXT_ENTRY_KEYS,
+    FLOG_KEYS,
     LINK_KEYS,
     OTA_KEYS,
     PAIRING_API_KEYS,
@@ -72,6 +73,7 @@ def test_state_fixture_shape(fixtures, mode):
     assert d["energy"]["boot"] == d["time"]["boot"]  # both are cali_time_boot()
     assert (
         set(d["sd"]) == SD_KEYS | SD_DIAG_KEYS
+        and set(d["flog"]) == FLOG_KEYS
         and set(d["res"]) == RES_KEYS
         and set(d["battery"]) == BATTERY_KEYS
         and set(d["display"]) == DISPLAY_KEYS | DISPLAY_DIAG_KEYS

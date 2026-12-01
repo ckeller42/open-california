@@ -36,7 +36,7 @@
  *
  * This module only builds the record body (`"ev":...` without the braces, at most
  * CALI_DIAG_BODY_MAX bytes) and hands it to cali_diag_sink. The app main function sets the sink to
- * cali_sdlog_text() (any task, never blocks; no card or a full queue means not logged). With the
+ * cali_sdlog_text() (any task, never blocks; no store (no card, no flash log) or a full queue means not logged). With the
  * sink NULL (host, QEMU, unit tests) nothing is recorded. The field names are the contract for the
  * ingest; `docs/firmware.md` has the table. The records are:
  * - `{"ev":"diag","heap_free":...,"heap_min":...,"psram_free":...,"cpu_pct":...,"stack_min":{"owner":...},"wifi_rssi":...,"ble_rssi":...,"link_up":true,"uptime_s":...}`

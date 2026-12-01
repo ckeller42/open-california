@@ -39,10 +39,26 @@ for how strongly each fact is proven.
 `tools/ci.sh` runs most of this locally. It skips `gui-e2e` without Playwright and the C tests
 without a compiler, and it never runs the real-BlueZ VM job. `tools/ci.sh linux` runs the C tests
 in CI's own toolchain (Linux amd64, gcc with the `-m32` multilib) in Docker, so a gcc-only warning
-that Apple clang lets through fails on the Mac too. The git hooks (`tools/ci.sh dev`
+that Apple clang lets through fails on the Mac too. The `images` workflow
+(`.github/workflows/images.yml`) builds that image (`tools/docker/linux.Dockerfile`) and the docs
+image (`docs/Dockerfile`) and smoke-tests them on every PR that changes a Dockerfile or its
+requirements file. On main, weekly and on a manual run it also publishes them as
+`ghcr.io/ckeller42/open-california/oc-linux` and `.../oc-docs` (tags `latest` and the short commit
+sha). `tools/ci.sh linux` and `tools/ci.sh docs` pull the published image when the local Dockerfile
+and requirements file equal those of the commit that the image was built from, and build the image locally otherwise. The git hooks (`tools/ci.sh dev`
 installs them from `.pre-commit-config.yaml`) run the fast guards and linters on every commit and
 the full suite plus the signal audit on every push. The notes on the `tools/ci.sh` line
 in the repo's [`AGENTS.md`](https://github.com/ckeller42/open-california/blob/main/AGENTS.md) list exactly what only GitHub runs.
+
+**Dev container.** `.devcontainer/` gives a ready machine for VS Code (*Reopen in Container*),
+GitHub Codespaces or `devcontainer up`: the C toolchain of `oc-linux` (gcc with the `-m32` multilib,
+Python 3.12 with `requirements-dev.txt`, so `pytest` and `pre-commit` run as in CI) plus doxygen and
+the docs Python (3.13, `docs/requirements.txt` in `/opt/docs`, set as `PYTHON`), so
+`sh docs/build_site.sh` builds the full site with `-W` inside it. It installs the git hooks when it is
+created. It cannot flash the ESP over USB (Docker on macOS passes no USB device through: flash on the
+host, {doc}`howto-esp-first-flash`), run the real-BlueZ VM job or build the iOS app. The `images`
+workflow builds and smoke-tests it as `oc-dev` on every PR that changes its Dockerfile or a
+requirements file; it is not published.
 
 ## Unit tests
 
@@ -403,17 +419,77 @@ Limits:
 | `ci.yml` `test` | every PR and push to `main` | full pytest suite on 3.11/3.12/3.13 (unit, mock, Bumble pairing link, vector freshness, and the C parity tests since `gcc` is present; `tests/e2e` skips without Playwright), signal audit, `screens.json` freshness, import-clean |
 | `ci.yml` `pre-commit` | every PR and push to `main` | `pre-commit run --all-files`: `ruff` + `ruff format`, markdownlint, gitleaks (plus a working-tree scan), whitespace/YAML checks, the vendor/MAC/VIN guard, import-clean, doc-offset, `screens.json` + codec freshness, web-UI `tsc --checkJs` + `node --check` (the calictl web UI and the ESP32 page script) |
 | `ci.yml` `docs` | every PR | the `sphinx -W` site build (both builds) that `docs.yml` deploys from `main` (see {doc}`building-the-docs`) |
-| `ci.yml` `gui-e2e` | every PR and push to `main` | `tests/e2e` in Chromium over the mock daemon |
+| `ci.yml` `changes` | every PR and push to `main` | `tools/ci_changes.py` over the PR's changed paths: one output per area (`firmware`, `host_e2e`, `gui`, `realstack`, `ios`). The jobs below marked *(filtered)* skip on a PR that touches none of their paths; a skipped required check counts as passed. A change to `ci.yml` or `tools/ci_changes.py` runs everything, a push to `main` runs every job but `docs`, `ios` only when its paths changed, and a failed `changes` job runs every filtered job |
+| `ci.yml` `gui-e2e` *(filtered: `gui`)* | a PR that changes `calictl/`, `tools/`, `ui/`, `protocol/`, `firmware/web/`, `tests/e2e/`, `tests/conftest.py`, the requirements or `pyproject.toml`; every push to `main` | `tests/e2e` in Chromium over the mock daemon (4 xdist workers, each test file whole on one worker: `test_gui.py` shares one daemon) |
 | `ci.yml` `codec-parity` | every PR and push to `main` | C header and vector `--check` (codec, control twin), the codec/ports parity test modules and `tests/firmware/test_control_parity.py` with `gcc` |
-| `ci.yml` `firmware-host-e2e` | every PR and push to `main` | `tools/ci.sh firmware`: the NimBLE-Linux host build against the Bumble fake unit — pairing, session, WiFi/web, the control path (`test_control_e2e.py`) and the live UI in Chromium (`test_web_e2e.py`) |
-| `ci.yml` `firmware-build` / `firmware-qemu` | every PR and push to `main` | the release esp32s3 image compile-only (artifact with `flasher_args.json`) / the QEMU variant booted in Espressif's QEMU |
-| `ci.yml` `ios` | a PR that changes `ios/`, `Package.swift`, the C sources the Swift package links, `tests/vectors/`, `calictl/webui/semantics*.js`, `tools/swift_needs.py` or `ci.yml` (`ios-changes` decides), and a push to `main` with such a change | on the `xcode-27` image with Xcode 27.2: `gen_c_dict --check`, `swift test` (plain, ASan, UBSan), the app's unit, snapshot and UI tests on the iPhone 17 simulator (iOS 27.0), then SwiftLint and swift-format (also after a failed test); not a required check |
+| `ci.yml` `firmware-host-e2e` *(filtered: `host_e2e`)* | a PR that changes `firmware/`, `csrc/`, `protocol/`, `calictl/`, `tools/`, `tests/firmware/`, `tests/vectors/`, the requirements or `pyproject.toml`; every push to `main` | `tests/firmware` in 3 groups of about equal run time (`firmware-host-e2e-split`, pytest-split over the committed `tests/firmware/.test_durations`; a test missing from it counts with the average time, so refresh it with `--store-durations` after big changes), each on its own runner with 4 xdist workers, each test file of a group whole on one worker; `firmware-host-e2e` itself only collects the three results. `firmware/host/_deps` (NimBLE, Mbed TLS) comes from the Actions cache. Locally `tools/ci.sh firmware` runs it in one go: the NimBLE-Linux host build against the Bumble fake unit — pairing, session, WiFi/web, the control path (`test_control_e2e.py`) and the live UI in Chromium (`test_web_e2e.py`) |
+| `ci.yml` `firmware-build` / `firmware-qemu` *(filtered: `firmware`)* | a PR that changes `firmware/`, `csrc/`, `protocol/`, `tools/check_fw_build.py` or the QEMU test; every push to `main` | the release esp32s3 image compile-only (artifact with `flasher_args.json`) / the QEMU variant booted in Espressif's QEMU. Both compile through ccache (`CCACHE_COMPILERCHECK=content`); a PR starts from the newest cache, while the release build of a push to `main` compiles from scratch and only saves its cache |
+| `ci.yml` `ios` | a PR that changes `ios/`, `Package.swift`, the C sources the Swift package links, `tests/vectors/`, `calictl/webui/semantics*.js`, `tools/swift_needs.py` or `ci.yml` (`changes` decides), and a push to `main` with such a change | on the `xcode-27` image with Xcode 27.2: `gen_c_dict --check`, `swift test` (plain, ASan, UBSan), the app's unit, snapshot and UI tests on the iPhone 17 simulator (iOS 27.0), then SwiftLint and swift-format (also after a failed test); not a required check |
 | `ci.yml` `coverage-badge` | push to `main` only | the coverage badge JSON, committed to the `badges` branch |
 | `ci.yml` `firmware-release` | push to `main` only | uploads the built firmware (`cali_fw.bin`, `manifest.json`, the first-flash `cali_fw_full.bin`) to the `esp-latest` prerelease |
-| `ci.yml` `pairing-real-stack` | every PR and push to `main` | `tests/realstack/vm.sh` (real BlueZ in a VM); not a required check |
+| `ci.yml` `pairing-real-stack` *(filtered: `realstack`)* | a PR that changes `calictl/` (not `calictl/webui/`), `tools/`, `protocol/` or `tests/realstack/`; every push to `main` | `tests/realstack/vm.sh` (real BlueZ in a VM); not a required check, and `continue-on-error`: the runner image has no Bluetooth kernel module for the VM, so it fails without making the run red |
+| `ci.yml` `ci-ok` | every PR and push to `main` | the gate: fails when a job it needs failed or was cancelled; a job skipped by its filter or by a main-only condition counts as passed. It needs every job above except `pairing-real-stack` and `ios` |
 | `ci.yml` `no-vendor-material` | every PR and push to `main` | no APK/decompile/manual/vendor binaries, no real vehicle MAC, no VIN in any tracked file |
 | `ci.yml` `install-script` | every PR and push to `main` | `sh -n` + `shellcheck install.sh` |
 | `docs.yml` | push to `main` (docs/code paths) only | `sphinx -W` site build + GitHub Pages deploy (see {doc}`building-the-docs`) |
 | `docs-touched.yml` | every PR (also when its description is edited) | a PR that changes `calictl/`, `firmware/components/` or `csrc/` also changes the docs, or says why not (`tools/docs_touched.py`) |
 | `esp-stable.yml` | manual (`tools/esplab/promote_stable.sh`) | republishes a soaked `esp-latest` build as the `esp-stable` release |
 | `screenshots.yml` | push to `main` (web UI / mock paths) only | re-render the web-UI shots over the mock and commit them to the `screenshots` branch (docs + README link them from there) |
+
+### A pull request from commit to merge
+
+```{req} A pull request merges only through the ci-ok gate
+:id: R_CI_GATE
+:tags: ci
+
+The fast git hooks run on every commit, the slow ones (`pytest`, the full gitleaks scan,
+`audit-signals`) on every push. On a pull request, `ci.yml` runs its jobs, the heavy ones only when
+`tools/ci_changes.py` says their area changed, and the job `ci-ok` fails when a job it needs failed
+or was cancelled; a job its filter skipped counts as passed, and `pairing-real-stack` and `ios` are
+not needed. `docs-touched.yml` checks that a runtime change ships with docs. A push to `main` runs every
+job but `docs` (a pull-request job; `docs.yml` builds and deploys the site on a push that changes docs paths), and `ios` only when `ios/`
+or another of its paths changed; only there run `firmware-release` and `coverage-badge`.
+
+Proposed with the diagram work; needs owner review.
+```
+
+`````{spec} A pull request from commit to merge
+:id: S_DEV_PR_SEQ
+:links: R_CI_GATE, R_DOCS_TOUCHED, R_DIAGRAMS_LINKED
+
+```mermaid
+sequenceDiagram
+actor D as Developer
+participant H as git hooks (pre-commit)
+participant GH as GitHub
+participant CI as ci.yml
+participant DT as docs-touched.yml
+participant R as Review bots
+D->>H: git commit
+H->>H: commit stage: whitespace, gitleaks (staged), ruff, markdownlint, needs-trace, web-fresh, codec-fresh, mypy ...
+D->>H: git push
+H->>H: pre-push stage: gitleaks (all), pytest, audit-signals
+H->>GH: push the branch, open the PR
+GH->>CI: pull_request
+CI->>CI: changes: tools/ci_changes.py, one output per area
+par always
+  CI->>CI: test, pre-commit, no-vendor-material, install-script, docs (pull requests only), codec-parity
+and when the area changed
+  CI->>CI: gui-e2e, firmware-host-e2e-split, firmware-host-e2e, firmware-build, firmware-qemu, firmware-sim
+and not required by ci-ok
+  CI->>CI: pairing-real-stack (continue-on-error), ios (when ios/ changed)
+end
+CI->>CI: ci-ok: fails on a needed job failed or cancelled, skipped counts as passed
+GH->>DT: pull_request (also on an edited description)
+DT->>DT: tools/docs_touched.py: runtime change without docs and without "Docs: n/a"
+GH->>R: Claude review (claude-code-review.yml), CodeRabbit (.coderabbit.yaml)
+R-->>GH: review comments
+Note over GH: which checks the merge requires is branch protection, not in the repository (inferred: ci-ok and docs-touched)
+D->>GH: merge
+GH->>CI: push to main: every job but docs, ios only when ios/ changed, plus firmware-release and coverage-badge
+```
+`````
+
+Source: `.pre-commit-config.yaml` (`default_stages: [pre-commit]`, the `pre-push` hooks),
+`.github/workflows/ci.yml` (`changes`, each job's `if:`, `ci-ok`'s `needs` and its `case`),
+`.github/workflows/docs-touched.yml`, `.github/workflows/claude-code-review.yml`, `.coderabbit.yaml`.
