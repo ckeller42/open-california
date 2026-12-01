@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import subprocess
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -463,6 +464,140 @@ def test_seq_never_goes_back_when_the_store_changes(cli, dirs):
     assert [r["seq"] for r in records(a)] == list(range(1, 11)) + [12]
     assert sorted(p.name for p in b.iterdir()) == ["11.jsonl"]  # named for its first record
     assert [r["seq"] for r in records(b)] == [11]
+
+
+def page_fetch(cli, kv, log):
+    """``esp_ingest``'s ``fetch(since, max)`` over the C pager (cali_sdlog_page) on ``log``."""
+
+    def fetch(since, max_):
+        out = run(cli, kv, "page %d %d 65536 9 %s" % (since, max_, log))
+        lines = [json.loads(ln) for ln in out[1 : out.index("END")]]
+        return lines[:-1], lines[-1]
+
+    return fetch
+
+
+def pull(fetch, since):
+    """Page like esp-ingest does: every record after ``since`` until ``more`` is false."""
+    got = []
+    while True:
+        recs, tr = fetch(since, 7)
+        got += [r["seq"] for r in recs]
+        since = tr["next"]
+        if not tr["more"]:
+            return got, since
+
+
+def test_seq_never_goes_back_across_a_reboot_with_a_store_change(cli, dirs):
+    """The card logs, the satellite reboots onto the flash log, logs past the card's seq before buspi
+    is back, reboots again and the card returns. Each ``run`` is one boot (the kv dir = NVS survives).
+    A single ``since=`` cursor, paged like esp-ingest does, still reaches every record of every store.
+
+    .. test:: seq stays monotonic across reboots with a store change (NVS seq mark)
+       :id: T_FW_LOG_SEQ_REBOOT
+       :links: R_FW_FLASH_LOG, R_FW_SD_LOG, R_FW_LOG_API
+    """
+    kv, card = dirs
+    flog = card.parent / "flog"
+    run(cli, kv, "boot", "open %s" % card, "fill 50", "close")
+    got, cursor = pull(page_fetch(cli, kv, card), 0)
+    assert got == list(range(1, 51)) and cursor == 50
+    # reboot without the card: the flash log must start above the card's seq
+    run(cli, kv, "boot", "open %s" % flog, "fill 80", "close")  # passes 50 before the next ingest
+    flog_seqs = [r["seq"] for r in records(flog)]
+    assert flog_seqs[0] > 50
+    got, cursor = pull(page_fetch(cli, kv, flog), cursor)
+    assert got == flog_seqs and cursor == flog_seqs[-1]
+    # two more reboots, the second with the card back: still above everything written before
+    run(cli, kv, "boot", "open %s" % flog, "fill 3", "close")
+    run(cli, kv, "boot", "open %s" % card, "fill 4", "close")
+    card_new = [r["seq"] for r in records(card)][50:]
+    assert len(card_new) == 4 and card_new[0] > [r["seq"] for r in records(flog)][-1]
+    got, _ = pull(page_fetch(cli, kv, card), [r["seq"] for r in records(flog)][-1])
+    assert got == card_new
+
+
+def test_a_reboot_on_the_same_store_keeps_seq_without_a_gap(cli, dirs):
+    """The NVS mark lifts seq only for a store that is behind it: a plain reboot resumes exactly."""
+    kv, log = dirs
+    run(cli, kv, "boot", "open %s" % log, "fill 10", "close")
+    assert "OPEN 0 NEXT 11" in run(cli, kv, "boot", "open %s" % log, "fill 9000", "close")
+    assert "OPEN 0 NEXT 9011" in run(cli, kv, "boot", "open %s" % log)
+    assert [r["seq"] for r in records(log)] == list(range(1, 9011))
+
+
+SEQ_MAX = 0x7FFFFFFF  # cali_sdlog.h CALI_SDLOG_SEQ_MAX
+RESERVE = 2 * SEGMENT // 32  # CALI_SDLOG_SEQ_RESERVE
+
+
+def put_mark(kv, seq):
+    """The NVS seq mark as the host kv store keeps it: le32 length, value, le32 zlib CRC32."""
+    raw = (4).to_bytes(4, "little") + seq.to_bytes(4, "little")
+    (kv / "sdlog_seq.kv").write_bytes(raw + zlib.crc32(raw).to_bytes(4, "little"))
+
+
+def test_an_implausible_seq_mark_or_record_never_wraps_seq(cli, dirs):
+    """A corrupt (or planted) mark, record or segment name near 2^32 is ignored; at the limit the log
+    skips records instead of wrapping seq to 0."""
+    kv, log = dirs
+    put_mark(kv, 0xFFFFFFF0)
+    out = run(cli, kv, "open %s" % log, "close")
+    assert "OPEN 0 NEXT 1" in out and any("seq mark 4294967280 implausible" in ln for ln in out)
+    # a record and a segment above the limit are not ours: recover ignores them (the record is cut)
+    log.mkdir(exist_ok=True)
+    (log / "1.jsonl").write_text('{"seq":1,"boot":1}\n{"seq":4294967294,"boot":1}\n')
+    (log / "4294967290.jsonl").write_text('{"seq":4294967290,"boot":1}\n')
+    put_mark(kv, 1)
+    out = run(cli, kv, "open %s" % log, "close")
+    assert "OPEN 0 NEXT 2" in out and (log / "1.jsonl").read_text() == '{"seq":1,"boot":1}\n'
+    # the largest valid mark: seq is exhausted — the store does not open (no segment above the
+    # limit, device.sd shows the error), seq never wraps and the mark is never raised past it
+    other = log.parent / "other"
+    put_mark(kv, SEQ_MAX)
+    out = run(cli, kv, "open %s" % other, "close")
+    assert "OPEN -1 NEXT %d" % (SEQ_MAX + 1) in out and any("seq exhausted" in ln for ln in out)
+    assert not list(other.glob("*.jsonl")) and mark(kv) == SEQ_MAX
+
+
+def mark(kv):
+    """The NVS seq mark (host kv file), or None."""
+    f = kv / "sdlog_seq.kv"
+    return int.from_bytes(f.read_bytes()[4:8], "little") if f.exists() else None
+
+
+def test_boots_without_a_record_never_grow_seq_or_the_mark(cli, dirs):
+    """A reboot loop (or a power loss before the first sync) writes no record: the mark stays, so
+    every such boot opens at the same seq — no jump per boot, no march towards CALI_SDLOG_SEQ_MAX."""
+    kv, card = dirs
+    flog = card.parent / "flog"
+    run(cli, kv, "boot", "open %s" % card, "fill 10", "close")
+    assert mark(kv) == 1
+    for _ in range(3):  # the same store: exact, no jump
+        assert "OPEN 0 NEXT 11" in run(cli, kv, "boot", "open %s" % card, "close")
+    assert mark(kv) == 1
+    for _ in range(3):  # the other store: one jump, the same one every boot
+        assert "OPEN 0 NEXT %d" % (1 + RESERVE) in run(cli, kv, "boot", "open %s" % flog, "close")
+    assert mark(kv) == 1 and records(flog) == []
+    # a record that reaches the store (sync or close) moves the mark to its segment
+    run(cli, kv, "boot", "open %s" % flog, "fill 1", "sync")
+    assert mark(kv) == 1 + RESERVE
+
+
+def test_a_store_change_in_a_boot_then_a_reboot(cli, dirs):
+    """Card, then the flash log in the same boot, then reboots onto each: seq only goes up."""
+    kv, card = dirs
+    flog = card.parent / "flog"
+    run(cli, kv, "boot", "open %s" % card, "fill 10", "open %s" % flog, "fill 5", "close")
+    assert [r["seq"] for r in records(flog)] == list(range(11, 16)) and mark(kv) == 11
+    run(cli, kv, "boot", "open %s" % card, "fill 2", "close")
+    run(cli, kv, "boot", "open %s" % flog, "fill 2", "close")
+    seqs = [r["seq"] for r in records(card)][10:]
+    seqs += [r["seq"] for r in records(flog)][5:]
+    assert seqs[0] > 15 and seqs == sorted(seqs) and len(set(seqs)) == 4
+    got, _ = pull(page_fetch(cli, kv, card), 15)
+    assert got == seqs[:2]
+    got, _ = pull(page_fetch(cli, kv, flog), seqs[1])
+    assert got == seqs[2:]
 
 
 def test_flash_store_ok_queues_records_without_a_card(cli, dirs):

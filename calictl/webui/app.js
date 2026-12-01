@@ -180,7 +180,7 @@
  * or a bare string. The callback arg varies by kind (value for most, the action object for buttons).
  * @typedef {((v?: any, s?: FnState) => (string|null|false|undefined)) | string} ConfirmSpec
  * @typedef {{ value: string, label: string, show?: (s: FnState) => boolean }} SelectOption
- * @typedef {{ what: string, label: string, value?: string|number|null }} ButtonAction
+ * @typedef {{ what: string, label: string, value?: string|number|null, stayOn?: boolean }} ButtonAction   stayOn: stays enabled when the control's disabled(s) holds (the server refuses only the other actions)
  * `disabled(s)` returns true/a-reason-string when the current state forbids the control
  * (greyed + blocked, mirroring the app), a falsy value when it's available.
  * @typedef {{ what: string, label: string, confirm?: ConfirmSpec, disabled?: (s: FnState) => (boolean|string|undefined) }} ControlBase
@@ -810,7 +810,7 @@ const FEATURES = {
         disabled: (s) => optOn("cooler", "power", !!s.on) && "Switch the refrigerator box off first",
         confirm: (v) => tf("Set the timer so cooling starts at {t}? Not yet verified on the van. Continue?", { t: v }) },
       { what: "__cooltimer", kind: "buttons", label: "Timer",
-        actions: [{ what: "timer_start", label: "Start timer" }, { what: "timer_cancel", label: "Cancel timer" }],
+        actions: [{ what: "timer_start", label: "Start timer" }, { what: "timer_cancel", label: "Cancel timer", stayOn: true }],
         disabled: (s) => optOn("cooler", "power", !!s.on) && "Switch the refrigerator box off first",
         confirm: (b) => tf("{b}? Not yet verified on the van. Continue?", { b: t(b.label) }) },
     ],
@@ -4514,7 +4514,7 @@ function renderControl(fn, c, s) {
       btn.type = "button";
       btn.className = "seg";
       btn.textContent = /** @type {string} */ (t(b.label));
-      btn.disabled = ro;
+      btn.disabled = readOnly() || (!!offReason && !b.stayOn);
       btn.onclick = () => {
         const msg = typeof c.confirm === "function" ? c.confirm(b, s) : c.confirm;   // null = no prompt
         if (msg && !confirm(msg)) return;
@@ -4530,7 +4530,7 @@ function renderControl(fn, c, s) {
     why.id = "why-" + fn + "-" + c.what;
     why.textContent = whyText;
     row.appendChild(why);
-    for (const el of row.querySelectorAll("button, input, select")) el.setAttribute("aria-describedby", why.id);
+    for (const el of row.querySelectorAll("button:disabled, input:disabled, select:disabled")) el.setAttribute("aria-describedby", why.id);
   }
   return row;
 }

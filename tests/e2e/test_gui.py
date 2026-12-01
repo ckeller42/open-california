@@ -398,6 +398,8 @@ def test_cooler_quiet_and_timer_controls_follow_power(page):
     set_power(True)
     expect(quiet).to_be_enabled()
     expect(start_timer).to_be_disabled()
+    # the server refuses only timer_set and timer_start while the box is on: cancelling stays possible
+    expect(page.get_by_role("button", name="Cancel timer")).to_be_enabled()
     off_first = "Switch the refrigerator box off first"
     expect(page.locator(".ctl-why", has_text=off_first)).to_have_count(2)  # "Cooling starts at" + "Timer"
     expect(page.locator(".ctl-why", has_text=off_first).first).to_be_visible()

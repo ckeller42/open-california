@@ -41,7 +41,7 @@
  *    90 % prune rule) in a LittleFS partition ``log`` (type ``data``, subtype ``littlefs``, offset
  *    ``0x620000``, size ``0x9E0000``, to the end of the 16 MB flash) at ``/flog/log`` while the card is
  *    ``absent`` or ``error``; with the card ``ok`` it logs only to the card (card first). ``seq`` never
- *    goes back within a boot when the active store changes. No ``log`` partition (an old table) gives
+ *    goes back when the active store changes, in a boot or across a reboot (an NVS ``seq`` mark). No ``log`` partition (an old table) gives
  *    the state ``none`` and one log line, never a reboot. The partition is formatted only when its
  *    mount fails, once; a second failure gives ``error`` and a retry every 5 min; a write error never
  *    formats. Flash I/O never takes the display lock. ``/api/state`` reports ``device.flog``
@@ -59,13 +59,14 @@
  * The `ev` field is `notify` or `read` (the frame as the unit sent it), `snap` (the session's held
  * frame, written for every function every CALI_SDLOG_SNAP_MS while the link is up, so one segment
  * always holds the whole state), `connect` or `disconnect`. The `seq` counts up by one per written
- * record, across boots. A text record (cali_sdlog_text(): the diagnostics of cali_diag.h) carries
+ * record, across boots; it jumps (never goes back) when the active store changes. A text record (cali_sdlog_text(): the diagnostics of cali_diag.h) carries
  * its own fields after the stamp: `{"seq":...,"tsrc":...,"ev":"diag",...}`.
  *
  * The files are named `first seq`.jsonl in the log directory. A new segment starts once the next
  * line would pass CALI_SDLOG_SEGMENT_BYTES. cali_sdlog_open() resumes `seq` from the last complete
  * line of the newest segment (a line cut by a power loss is truncated away first), so there is no
- * per-record NVS write.
+ * per-record NVS write: only the seq mark (CALI_SDLOG_SEQ_KEY), once per segment, with its first
+ * record.
  *
  * Two sides run on two tasks:
  * - The owner task calls cali_sdlog_init(), cali_sdlog_io() (the session hook of cali_session.h; it
@@ -97,6 +98,16 @@ extern "C" {
 
 /** @brief The segment size in bytes: a new segment starts at 1 MB. */
 #define CALI_SDLOG_SEGMENT_BYTES (1024L * 1024L)
+/** @brief The kv key of the seq mark: 4 bytes little-endian, the first seq of the segment the active
+ * store writes, saved at the first sync (or close) after an open or a segment roll that wrote a
+ * record (NVS on the ESP); a boot without a record leaves it as it was. */
+#define CALI_SDLOG_SEQ_KEY "sdlog_seq"
+/** @brief The highest seq the log writes or accepts: 2^31 - 1, decades of records. A record or a seq
+ * mark above it is corrupt and ignored; at it a write fails and a store does not open (never wraps). */
+#define CALI_SDLOG_SEQ_MAX 0x7fffffffu
+/** @brief The seqs a store may hold above the mark: two segments of the shortest line (more than 32 B;
+ * one segment, plus one more for the records before a rolled segment's mark is saved). */
+#define CALI_SDLOG_SEQ_RESERVE ((uint32_t)(2L * CALI_SDLOG_SEGMENT_BYTES / 32L))
 /** @brief The interval of the full snapshot while the link is up: 5 min. */
 #define CALI_SDLOG_SNAP_MS (5u * 60u * 1000u)
 /** @brief The longest record data in bytes: a frame (at most CODEC_FRAME_MAX) or a text body. */
@@ -205,6 +216,8 @@ int cali_sdlog_format(char *buf, size_t cap, uint32_t seq, uint32_t boot, const 
  * @brief Open the log: create the directory if missing, recover seq and append to the newest segment.
  * The seq never goes below the next seq of the store open before (the same boot): a store that
  * starts empty, or behind, takes up the count, and an empty directory's segment is named for it.
+ * At the first open of a boot, a store at or below the NVS seq mark (another store wrote it) starts
+ * at the mark plus CALI_SDLOG_SEQ_RESERVE, at most CALI_SDLOG_SEQ_MAX + 1 (exhausted: -1, no segment).
  * @param dir The log directory.
  * @return 0 ok, -1 failed.
  */
