@@ -117,8 +117,7 @@ static int map_event(const cali_tevent_t *e, uint32_t *arg) {
     case CALI_TEV_ENC_FAIL:     return PAIR_EV_PAIR_FAIL;
     case CALI_TEV_DISCONNECTED:
         if (st == PAIR_CONNECTING) return PAIR_EV_CONNECT_FAIL;
-        /* waiting_passkey too, although the SM (Python parity) has no transition for it there:
-         * consumed, not forwarded; the passkey timeout ends that flow. */
+        /* waiting_passkey too: a link drop while the user reads the code retries at once (#597) */
         if (st == PAIR_WAITING_PASSKEY || st == PAIR_PAIRING) return PAIR_EV_PAIR_FAIL;
         if (st == PAIR_VERIFYING) return PAIR_EV_VERIFY_FAIL;
         return -1;

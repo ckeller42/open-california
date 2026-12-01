@@ -34,14 +34,18 @@ uint64_t cali_uptime_ms(void) {
     return (uint64_t)(esp_timer_get_time() - s_t0_us) / 1000u;
 }
 
+/* One line per call, whole: without the lock an ESP_LOG line of another task lands in stdout's buffer
+ * between "LOG " and the text ("LOG I (8950) main_task: ..." + "ota: fw=...", #613). */
 void cali_log(const char *fmt, ...) {
     va_list ap;
+    flockfile(stdout);
     fputs("LOG ", stdout);
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
     fputc('\n', stdout);
     fflush(stdout);
+    funlockfile(stdout);
 }
 
 /* The app description's version: PROJECT_VER, which firmware/CMakeLists.txt sets from `git describe`

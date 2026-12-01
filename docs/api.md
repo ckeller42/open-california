@@ -74,6 +74,8 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.test_web_serve.test_a_pushed_unit_frame_latches_the_lighting_config
 .. autofunction:: tests.test_web_serve.test_wakeup_edit_pulls_the_config_with_request_config_then_proceeds
 .. autofunction:: tests.test_web_serve.test_unpair_then_pair_another_unit_forgets_the_old_units_config
+.. autofunction:: tests.test_web_serve.test_unpair_takes_the_daemon_off_the_old_unit
+.. autofunction:: tests.test_web_serve.test_unpair_mid_flow_keeps_the_unit
 .. autofunction:: tests.test_web_serve.test_poll_door_contact_echo_keeps_the_active_profile
 .. autofunction:: tests.test_web_serve.test_confirm_waits_past_the_rising_zones_first_frame
 .. autofunction:: tests.e2e.test_gui.test_favourite_save_is_not_an_activation
@@ -101,9 +103,27 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.e2e.test_thermostat_card.test_eta_line
 .. autofunction:: tests.test_thermostat.test_cold_cabin_raises_level
 .. autofunction:: tests.test_thermostat.test_rising_cabin_steps_down_before_the_target
+.. autofunction:: tests.test_thermostat.test_no_step_down_below_the_target
+.. autofunction:: tests.test_thermostat.test_cooling_below_the_target_goes_to_level_10
+.. autofunction:: tests.test_thermostat.test_van_replay_holds_and_reaches_level_10
+.. autofunction:: tests.test_thermostat.test_van_replay_2026_11_22_kick_and_fast_step_down
+.. autofunction:: tests.test_thermostat.test_cooling_max_is_a_kick_that_keeps_the_pi_state
+.. autofunction:: tests.test_thermostat.test_kick_holds_level_10_then_returns_to_the_demand_or_the_level_before
+.. autofunction:: tests.test_thermostat.test_a_cabin_that_still_cools_kicks_again
+.. autofunction:: tests.test_thermostat.test_above_the_target_a_step_down_ignores_the_dwell
+.. autofunction:: tests.test_thermostat.test_overheat_and_hot_hold_come_before_the_kick
+.. autofunction:: tests.test_thermostat.test_a_kick_ends_when_the_heater_is_not_at_level_10
+.. autofunction:: tests.test_thermostat.test_a_late_level_10_still_gets_the_whole_kick
+.. autofunction:: tests.test_thermostat.test_steady_fall_of_0_3_k_per_5_min_reaches_the_threshold
+.. autofunction:: tests.test_thermostat.test_step_sends_level_10_on_a_cooling_cabin_inside_the_dwell
+.. autofunction:: tests.test_thermostat.test_step_keeps_the_kick_in_line_with_the_level_sent
 .. autofunction:: tests.test_thermostat.test_heater_state_table
 .. autofunction:: tests.test_thermostat.test_auto_from_off_sends_runtime_level_power_in_order
 .. autofunction:: tests.test_thermostat.test_adopt_goes_to_demand
+.. autofunction:: tests.test_thermostat.test_takeover_below_the_target_sends_no_lower_level
+.. autofunction:: tests.test_thermostat.test_resume_takes_over_a_heating_heater_after_a_reboot
+.. autofunction:: tests.test_thermostat.test_resume_waits_for_its_inputs_and_drops_on_an_off_heater
+.. autofunction:: tests.test_thermostat.test_night_preset_on_an_off_heater_is_unchanged
 .. autofunction:: tests.test_thermostat.test_night_start_presets_level_and_waits
 .. autofunction:: tests.test_thermostat.test_night_waits_30s_of_continuous_then_adopts
 .. autofunction:: tests.test_thermostat.test_night_unconfirmed_panel_start_keeps_waiting
@@ -168,6 +188,12 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.test_persistent_session
 .. automodule:: tests.test_roof
 .. automodule:: tests.test_history
+.. autofunction:: tests.e2e.test_gui.test_roof_press_released_while_queued_never_leaves
+.. autofunction:: tests.e2e.test_gui.test_roof_press_still_held_when_its_turn_comes_is_sent
+.. autofunction:: tests.e2e.test_gui.test_roof_hidden_tab_ends_the_hold
+.. autofunction:: tests.e2e.test_first_setup.test_new_code_keeps_polling_past_a_stale_poll
+.. autofunction:: tests.e2e.test_satellite.test_unpair_shows_only_while_no_flow_runs
+.. autofunction:: tests.e2e.test_thermostat_card.test_stopping_shows_the_held_stop_and_a_tap_asks_for_auto
 .. autofunction:: tests.e2e.test_gui.test_wakeup_light_time_and_switch_reach_the_unit
 .. autofunction:: tests.e2e.test_gui.test_door_contact_switch_round_trips
 .. autofunction:: tests.e2e.test_gui.test_front_door_lights_switch_follows_the_unit_screen
@@ -219,6 +245,7 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.test_device.test_actuate_roof_stops_at_limit_position
 .. autofunction:: tests.test_device.test_actuate_roof_release_interrupts_the_inter_frame_wait
 .. autofunction:: tests.test_web_serve.test_roof_press_arriving_after_its_own_release_never_moves
+.. autofunction:: tests.test_web_serve.test_roof_late_press_is_refused_also_when_its_release_ended_an_earlier_move
 .. autofunction:: tests.test_web_serve.test_roof_new_press_supersedes_a_pending_press
 .. autofunction:: tests.test_web_serve.test_roof_new_press_stops_a_running_move
 .. autofunction:: tests.test_web_serve.test_supervise_releases_session_when_ui_idle
@@ -247,6 +274,7 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tools.gen_features
 .. autofunction:: tests.test_features_page.test_features_page_is_fresh_and_reader_clean
 .. autofunction:: tests.test_docs_style.test_reader_pages_follow_the_style_rules
+.. automodule:: tests.test_diagram_reqs
 ```
 
 ## Cross-language codec
@@ -322,10 +350,12 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_pairing_web_e2e
 .. automodule:: tests.firmware.test_control_e2e
 .. automodule:: tests.firmware.test_qemu_boot
+.. automodule:: tests.firmware.test_qemu_ota
 .. automodule:: tests.firmware.test_ota
 .. automodule:: tests.firmware.test_ota_verify_e2e
 .. automodule:: tests.firmware.test_time
 .. automodule:: tests.firmware.test_sdlog
+.. automodule:: tests.firmware.test_partitions
 .. automodule:: tests.firmware.test_diag
 .. automodule:: tests.firmware.test_auto_camper_parity
 .. automodule:: tests.firmware.test_thermostat_parity
@@ -343,11 +373,18 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_lora
 .. automodule:: tests.firmware.test_lora_setup
 .. automodule:: tests.firmware.test_lora_aead
+.. automodule:: tests.firmware.test_lora_cmd
+.. automodule:: tests.firmware.test_lora_esp_sim
+.. automodule:: tests.firmware.test_lora_scenarios
+.. automodule:: tests.firmware.test_hil_plumbing
+.. automodule:: tests.firmware.test_hub
 .. automodule:: tests.test_gen_lora_dict
 .. automodule:: tests.test_lora_setup_js
 .. automodule:: tests.test_ttn_js
+.. automodule:: tests.test_hub_js
 .. automodule:: tests.e2e.test_remote_app
 .. automodule:: tests.e2e.test_remote_setup
+.. automodule:: tests.e2e.test_remote_hub
 .. automodule:: tools.build_remote
 .. automodule:: tests.test_build_remote
 .. automodule:: calictl.esp_ingest
@@ -361,6 +398,7 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_display_model
 .. automodule:: tests.test_display_font
 .. automodule:: tests.test_display_touch
+.. automodule:: tests.test_fw_flash_safety
 .. automodule:: tests.test_esp_shot
 .. automodule:: tools.esplab.soak_report
 .. automodule:: tests.test_soak_report

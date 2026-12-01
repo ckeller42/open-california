@@ -19,7 +19,8 @@
  *   counters (R_FW_ENERGY_COUNTERS) as three 24-bit deci-Wh values: solar, load, battery net (signed).
  *   A missing frame, or a sensor without a reading in the last 60 s, reads 0xFF bytes.
  * - port 3: the functions whose frame changed, or was not sent for CALI_LORA_REFRESH_S, oldest first:
- *   [char index in CODEC_CHARS][length][frame]..., whole entries only. Energy, water and general are
+ *   [char index in CODEC_CHARS][length][frame]..., whole entries only, at most cali_lora_port3_max (the
+ *   regional limit less CALI_LORA_FOPTS_MAX for the stack's MAC answers). Energy, water and general are
  *   never in it (ports 2 and 4 carry them).
  * - port 4 (CALI_LORA_DAILY_LEN = 24 B), once a day and after each join: [0] version 1, [1..2] boot,
  *   [3..6] uptime s, [7..15] the general frame (9 B), [16..23] the firmware version, NUL-padded.
@@ -42,7 +43,11 @@
  *    GPIO5): reset it, detect it by ``AT``, join by OTAA (EU868, class C, ADR) with the module's own DevEUI
  *    and the JoinEUI/AppKey of the setup (``lora_dev``; R_FW_LORA_SETUP), or else the DevEUI/JoinEUI/AppKey
  *    stored by ``lora keys`` (NVS, never printed; written to the module before each join attempt), not join without either, and send port 2 at the interval the airtime
- *    budget allows (at least 600 s), port 3 when a function changed, and port 4 daily. Uplink airtime and
+ *    budget allows (at least 600 s), port 3 when a function changed, and port 4 daily. When the module
+ *    refuses the port-2 send (``AT_BUSY_ERROR``, ``AT_ERROR``), the firmware shall log it, report the note
+ *    ``send refused`` until the next confirmed send, hold ports 3 and 4, and try the round once more after
+ *    CALI_LORA_RETRY_S (120 s); a second refusal in a row waits the normal interval. Port 3 leaves
+ *    CALI_LORA_FOPTS_MAX (15 B) of the regional limit free for the stack's MAC answers. Uplink airtime and
  *    downlinks (every downlink counts) stay within 25 s and 8 per rolling 24 h, join requests included: no uplink goes out once either is used up. A send counts as airtime in ``/api/state`` only
  *    after ``+EVT:TX_DONE``. After 3 AT commands in a row without any answer the firmware shall reset the
  *    module, report it not joined, and try again every 10 min while it stays silent. With the switch off,
@@ -59,6 +64,7 @@
 #include <stdint.h>
 
 #include "cali_energy.h"
+#include "cali_hub.h"
 #include "cali_json.h"
 #include "cali_sensors.h"
 #include "codec.h"
@@ -104,6 +110,10 @@ extern "C" {
 #define CALI_LORA_DAILY_LEN 24
 /** @brief every tracked function at least every 12 h */
 #define CALI_LORA_REFRESH_S 43200u
+/** @brief MAC commands (FOpts) the stack may add to an uplink, at most; port 3 leaves them free */
+#define CALI_LORA_FOPTS_MAX 15u
+/** @brief the one retry after the module refused a port-2 send, s */
+#define CALI_LORA_RETRY_S 120u
 /** @brief LoRaWAN bytes around the payload: MHDR 1 + FHDR 7 + FPort 1 + MIC 4 */
 #define CALI_LORA_OVERHEAD 13u
 /** @brief the budgets' rolling window, s */
@@ -139,6 +149,35 @@ typedef enum {
     CALI_RAK_RX,           /**< `+EVT:RX_...`: a downlink */
     CALI_RAK_VALUE,        /**< the value line of `AT+X=?` */
 } cali_rak_kind_t;
+
+/** @brief FPort of a sealed command from the app (phone(4) | ctr(2 BE) | cmd(1) | tag(8)). */
+#define CALI_LORA_PORT_CMD 20
+/** @brief A command frame: the phone's random id, counter, command code, tag (ruling R25). */
+#define CALI_LORA_CMD_LEN 15
+
+/**
+ * @brief Sets the AES-GCM open for cali_lora_cmd (cali_core cannot link cali_lora). Call once at boot.
+ * @param open The AES-128-GCM open function.
+ */
+void cali_lora_cmd_set_open(cali_hub_open_fn open);
+/**
+ * @brief Opens and checks one command frame of FPort 20.
+ *
+ * Nonce 0x04 | phone(4) | 0x00 x5 | ctr(2), AD = phone | ctr: each phone has its own 4 random bytes, so two
+ * phones with the one key never share a nonce. The counter is global (one per data key, all phones): it must be
+ * above the one in KV; it is stored before this returns, so the caller executes only after the replay guard has
+ * moved. The last accepted counter is the top-level `lora_ctr` of the hub's state publish (GET /api/state?hub=1):
+ * a phone sends max(own, that) + 1.
+ * @param p      The frame.
+ * @param n      Its length; anything but CALI_LORA_CMD_LEN is rejected.
+ * @param key    The 16-byte data key.
+ * @param fn     Out: control function ("airheater" or "campingmode").
+ * @param what   Out: command name.
+ * @param value  Out: "on" or "off".
+ * @return 0, or -1 for a bad length, tag, old counter, unknown code or a counter that cannot be stored.
+ */
+int cali_lora_cmd(const uint8_t *p, size_t n, const uint8_t key[16], const char **fn, const char **what,
+                  const char **value);
 
 /** @brief A parsed line. */
 typedef struct {
@@ -206,6 +245,14 @@ uint32_t cali_lora_airtime_ms(unsigned phy_len, unsigned sf);
  * @return Bytes.
  */
 unsigned cali_lora_max_payload(unsigned sf);
+
+/**
+ * @brief Port 3's limit: the regional maximum less CALI_LORA_FOPTS_MAX, so a MAC answer the stack has
+ *        queued (DevStatusAns, DeviceTimeReq, ...) never makes it refuse the send.
+ * @param sf Spreading factor.
+ * @return Bytes.
+ */
+unsigned cali_lora_port3_max(unsigned sf);
 
 /** @brief The rolling 24-h budgets. */
 typedef struct {
@@ -282,6 +329,20 @@ unsigned cali_lora_downlinks_used(cali_lora_budget_t *b, uint32_t now_s);
  * @return Seconds.
  */
 uint32_t cali_lora_next_interval_s(cali_lora_budget_t *b, uint32_t now_s, unsigned sf, unsigned len, unsigned share);
+
+/**
+ * @brief Seconds until the next port-2 round: CALI_LORA_RETRY_S once after the module refused the
+ *        port-2 send, else cali_lora_next_interval_s for port 2. A refusal sends none of our data, but
+ *        the stack may put its own MAC answers on air (port 0), so a second refusal in a row waits the
+ *        normal interval.
+ * @param b       Budget.
+ * @param now_s   Uptime s.
+ * @param sf      Spreading factor.
+ * @param refused 1: the module refused this round's port-2 send (AT_BUSY_ERROR, AT_ERROR).
+ * @param retried In/out: 1 while the next round is the retry.
+ * @return Seconds.
+ */
+uint32_t cali_lora_next_round_s(cali_lora_budget_t *b, uint32_t now_s, unsigned sf, int refused, int *retried);
 /**
  * @brief The wait after the n-th failed join: 60 s doubling, at most 1 h.
  * @param attempt 0..
@@ -377,7 +438,7 @@ typedef struct {
     unsigned unconfirmed;    /**< sends without TX_DONE since boot */
     unsigned downlinks;      /**< downlinks in the last 24 h */
     unsigned uplinks[3];     /**< confirmed uplinks since boot: ports 2, 3, 4 */
-    const char *note;        /**< "joining", "join failed", "module silent", ... or NULL */
+    const char *note;        /**< "joining", "join failed", "module silent", "send refused" (until the next confirmed send), ... or NULL */
     int setup;               /**< CALI_LORA_SETUP_NONE .. CALI_LORA_SETUP_TTN_KEYS; JOINED when joined and the state is KEYS_MADE */
     int has_ttn_keys;        /**< 1 when the TTN keys are stored (the keys themselves are never reported) */
     char dev_eui[17];        /**< the DevEUI as 16 hex digits, "" while unknown (the board task fills it) */
@@ -476,11 +537,30 @@ int cali_exp_lora(void);
  */
 int cali_exp_lora_set(int on);
 
+/** How long a LoRa command waits for the camper link (ms). Waking a resting link takes the 7 s unit cooldown, up to
+ * 20 s to connect and 15 s to encrypt, then the read pass: about 45 s per attempt; 120 s covers a second attempt
+ * after a failed one, counted from the command's arrival (the port stamps it). Then the command is dropped and
+ * logged (its counter stays spent: fail closed). */
+#define CALI_LORA_CMD_WAIT_MS 120000u
+/** How often a waiting LoRa command is offered again (ms); the WiFi path (app.js) retries at the same pace. */
+#define CALI_LORA_CMD_RETRY_MS 2000u
+
 /**
- * @brief The owner-task tick: every CALI_LORA_SNAP_MS a snapshot to the task, and its status back.
+ * @brief The owner-task tick: posted LoRa commands to cali_ctl_submit, and every CALI_LORA_SNAP_MS a snapshot to the
+ *        task and its status back. A command the link does not take yet (CALI_CTL_NOT_READY or CALI_CTL_BUSY) is
+ *        held and offered again every CALI_LORA_CMD_RETRY_MS until CALI_LORA_CMD_WAIT_MS after its arrival, then
+ *        dropped with a log line; later commands wait behind it. The final result is logged. With the switch
+ *        `exp_lora` off (also after cali_lora_forget) every held and queued command is dropped (cali_lora_cmds_drop).
  * @param now_ms Uptime.
  */
 void cali_lora_tick(uint64_t now_ms);
+/**
+ * @brief Drop the held LoRa command and every queued one, with one log line when there was any. Owner task only.
+ *        Called when the switch is off, after a new data key (cali_hub_new_key) and when a newer command from
+ *        WiFi (HTTP or the hub) was accepted: the newer intent wins.
+ * @param why The reason, for the log line.
+ */
+void cali_lora_cmds_drop(const char *why);
 /**
  * @brief Write `device.lora` from the last status (only call while the switch is on).
  * @param j The writer.
@@ -495,6 +575,23 @@ int cali_lora_console(const char *args);
 
 /* ---- the port: lora_esp.c (cali_lora) on the device, lora_port_none.c on the host ---- */
 
+/**
+ * @brief The LoRa task hands a decoded command to the owner task (a 2-deep queue; full = dropped). The
+ *        strings are static (cali_lora_cmd), so only the pointers are copied.
+ * @param fn Control function.
+ * @param what Command name.
+ * @param value Value text.
+ */
+void cali_lora_port_cmd_post(const char *fn, const char *what, const char *value);
+/**
+ * @brief The owner task takes the next posted command (cali_lora_tick runs it through cali_ctl_submit).
+ * @param fn Out: control function.
+ * @param what Out: command name.
+ * @param value Out: value text.
+ * @param at_ms Out: cali_uptime_ms() when it was posted (its arrival).
+ * @return 1 when one was waiting, else 0.
+ */
+int cali_lora_port_cmd_take(const char **fn, const char **what, const char **value, uint64_t *at_ms);
 /**
  * @brief Hand a snapshot to the LoRa task (it keeps the newest).
  * @param s The snapshot.
@@ -541,6 +638,32 @@ void cali_lora_port_forgotten(void);
  *        configures the module and joins again when the AppKey is new. A no-op without a module driver.
  */
 void cali_lora_port_setup_request(void);
+/**
+ * @brief The module settings the console may read (`lora at <name>`): the RX windows and the join delays for
+ *        a join-accept diagnosis, plus the band, class, ADR, data rate, mode and join state. Never a key.
+ * @param name The setting's AT name without `AT+` and `=?`, e.g. `RX2DR`.
+ * @return 1 when `name` is one of them, else 0.
+ */
+int cali_lora_at_query_ok(const char *name);
+/** @brief The longest `lora at` list (comma-separated setting names). */
+#define CALI_LORA_AT_LIST_MAX 96
+/**
+ * @brief Check a `lora at` list: 1 to CALI_LORA_AT_LIST_MAX characters of comma-separated names, each one
+ *        cali_lora_at_query_ok. On a bad name, *bad points to it (up to the next comma).
+ * @param list The list, e.g. `RX1DL,RX2DL,RX2DR`.
+ * @param bad Set to the first unreadable name, or NULL.
+ * @return 1 when the whole list is readable, else 0.
+ */
+int cali_lora_at_list_ok(const char *list, const char **bad);
+/**
+ * @brief Queue the module queries `AT+<name>=?` of a list (cali_lora_at_list_ok) for the LoRa task; any task.
+ *        The task runs them in order, one at a time, at its next pass with the module set up or during a
+ *        join's backoff wait (between joins, never while another AT waits for its answer), and logs both
+ *        directions (`lora: >>` / `lora: <<`).
+ * @param list The comma-separated setting names, copied.
+ * @return 0 queued, -1 another list still waits or no module driver (host, QEMU).
+ */
+int cali_lora_port_at(const char *list);
 
 #ifdef __cplusplus
 }

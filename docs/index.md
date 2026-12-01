@@ -26,6 +26,7 @@ howto-esp-first-flash
 howto-esp-wifi-setup
 howto-esp-standalone
 howto-lora-remote-setup
+howto-remote-hub
 ```
 
 ```{toctree}
@@ -35,6 +36,7 @@ howto-lora-remote-setup
 hardware
 protocol
 firmware
+thermostat-controller
 ios-app
 ios-app-radio-checklist
 ios-app-siri-checklist

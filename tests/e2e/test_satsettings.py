@@ -277,6 +277,7 @@ def test_boxes_in_order_and_camper_unit_links_to_device_status(station, locale, 
                 )
             ]
             + ["LoRa"]  # a name, the same in every language
+            + [tr("Remote hub", lang)]
         )
         expect(pg.locator("#pair-status")).to_have_text(tr("Paired ✓", lang))
         pg.locator("#pair").get_by_role("button", name=tr("Device status ›", lang)).click()
@@ -682,6 +683,39 @@ def test_change_network_switches_and_comes_back(station, locale, lang):
         expect(panel).to_be_hidden()
 
 
+def test_a_change_that_never_comes_back_stops_watching(station):
+    """#600: after Switch network the page watches GET /api/wifi until the satellite answers again
+    here. When it never does (it joined the new network, or opened its hotspot) the watch ends after
+    JOIN_WATCH_MS: "No answer from the satellite." and no more polls; the Switching panel with its
+    next steps stays.
+
+    .. test:: The watch of a network change gives up when the satellite never answers again
+       :id: T_UI_WIFI_JOIN_WATCH_ENDS
+       :links: R_FW_WIFI_ROLLBACK
+    """
+    with _settings(station, allow=("ERR_EMPTY_RESPONSE",)) as pg:
+        pg.clock.install()
+        pg.click("#wifi-change")
+        pg.fill("#ssid-name", "minsel")
+        pg.fill("#psk", "test-psk-1234")
+        pg.click("#connect")
+        pg.locator("#wifi-acts button.danger").click()
+        _wait(pg, lambda: station.wifi_posts, "the join POST")
+        station.down = True  # it never comes back at this address
+        gets = []
+        pg.on("request", lambda r: gets.append(1) if r.method == "GET" and "/api/wifi" in r.url else None)
+        msg = pg.locator("#setup-msg")
+        for _ in range(int(150000 / CONSTS["NET_PAGE_POLL_MS"])):  # 150 s of page time
+            pg.clock.run_for(CONSTS["NET_PAGE_POLL_MS"])
+            pg.wait_for_timeout(30)
+        expect(msg).to_have_text("No answer from the satellite.")
+        expect(pg.locator("#wifi-switch")).to_be_visible()
+        n = len(gets)
+        pg.clock.run_for(5 * CONSTS["NET_PAGE_POLL_MS"])
+        pg.wait_for_timeout(300)
+        assert len(gets) == n, "the watch still polls"
+
+
 @pytest.mark.parametrize("locale,lang", LOCALES)
 def test_a_failed_change_says_it_is_back_on_the_old_network(station, locale, lang):
     """PR D: the satellite answers again on the old network with ``reverted`` — the box says the new
@@ -832,3 +866,136 @@ def test_both_screens_have_a_help_sheet(station, setup, locale, lang):
     assert all(texts)
     if lang == "de":
         assert "WLAN" in " ".join(texts[1])
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+def test_the_hub_card_links_the_remote_app(station, locale, lang):
+    """Ruling R38: the Remote hub card names the remote app (device.hub.app_url) and how to use it."""
+    with _open(station, locale=locale, viewport=PHONE) as pg:
+        app = pg.locator("#hub-app")
+        expect(app).to_contain_text(tr("Install the remote app, then scan the van's code in it", lang))
+        expect(app.locator('a[href="https://open-california.github.io/"]')).to_be_visible()
+        hub = pg.locator("#hub")  # S3: how close to hold the phone, next to the hold sequence
+        expect(hub).to_contain_text(
+            tr("Hold the phone about 10 cm in front of the satellite's screen.", lang)
+        )
+
+
+def test_the_hub_card_makes_a_new_data_key_after_asking(station):
+    """Ruling R42: the rekey is the Hub card's button with an in-page confirmation; Cancel posts nothing."""
+    station.fixtures["station"]["/api/state"]["device"]["hub"].update(configured=True, online=True)
+    with _open(station, locale="en-US", viewport=PHONE) as pg:
+        acts = pg.locator("#hub-keyacts")
+        acts.get_by_role("button", name="New data key").click()
+        expect(acts).to_contain_text("Every phone must scan the van's code again")
+        acts.get_by_role("button", name="Cancel").click()
+        assert _posts(station, "/api/hub_key") == []
+        acts.get_by_role("button", name="New data key").click()
+        acts.get_by_role("button", name="New data key").click()
+        expect(pg.locator("#hub-msg")).to_have_text(
+            "New data key made: scan the van's code again on every phone."
+        )
+    assert _posts(station, "/api/hub_key") == [{"new_key": True}]
+
+
+def test_no_new_data_key_button_without_a_hub(station):
+    with _open(station, locale="en-US", viewport=PHONE) as pg:
+        expect(pg.locator("#hub-status")).to_have_text("Not set up")
+        expect(pg.locator("#hub-newkey")).to_be_hidden()
+
+
+def test_password_fields_say_unchanged_only_with_a_stored_hub(station):
+    """A new satellite has no hub password: its fields stay blank. With a hub set up, an empty field keeps the
+    stored password, and the placeholder says so."""
+    with _open(station, viewport=PHONE) as pg:
+        expect(pg.locator("#hub-url")).to_be_visible()
+        pg.wait_for_timeout(500)
+        assert pg.locator("#hub-app_pass").get_attribute("placeholder") in (None, "")
+    station.fixtures["station"]["/api/hub"].update(
+        configured=True, url="wss://h.example:8084/mqtt", van="van1"
+    )
+    with _open(station, viewport=PHONE) as pg:
+        expect(pg.locator("#hub-pass")).to_have_attribute("placeholder", "unchanged")
+        expect(pg.locator("#hub-app_pass")).to_have_attribute("placeholder", "unchanged")
+
+
+HUB_FORM = {
+    "url": "wss://h.example:8084/mqtt",
+    "van": "van-1",
+    "user": "vanuser",
+    "pass": "vanpass",
+    "app_user": "appuser",
+    "app_pass": "apppass",
+}
+
+
+def _hub_file(pg, body, name="oc-hub.json"):
+    pg.set_input_files(
+        "#hub-file",
+        files=[{"name": name, "mimeType": "application/json", "buffer": json.dumps(body).encode()}],
+    )
+
+
+@pytest.mark.parametrize("lora", [False, True])
+def test_the_hub_card_loads_a_hub_file_and_save_posts_it(station, lora):
+    """Coverage row 14: "Load from file" on the Satellite-settings Hub card (not the wizard). Another file is
+    refused and leaves the fields empty; an oc-hub.json fills the six fields; nothing is posted before Save;
+    Save posts /api/hub, and a file with ``"lora": true`` also posts /api/experimental {"lora": true}."""
+    station.fixtures["station"]["/api/state"]["device"]["experimental"]["lora"] = False
+    with _open(station, locale="en-US", viewport=PHONE) as pg:
+        expect(pg.locator("#hub-status")).to_have_text("Not set up")
+        _hub_file(pg, {"url": "wss://x"}, name="x.json")
+        expect(pg.locator("#hub-msg")).to_have_text("Not a hub setup file (oc-hub.json)")
+        expect(pg.locator("#hub-url")).to_have_value("")
+        _hub_file(pg, {"format": "oc-hub/1", **HUB_FORM, **({"lora": True} if lora else {})})
+        for k, v in HUB_FORM.items():
+            expect(pg.locator("#hub-" + k)).to_have_value(v)
+        if lora:
+            expect(pg.locator("#hub-msg")).to_contain_text("LoRa goes on too")
+        pg.wait_for_timeout(300)
+        assert _posts(station, "/api/hub") == []
+        assert _posts(station, "/api/experimental") == []
+        pg.click("#hub-save")
+        expect(pg.locator("#hub-msg")).to_have_text("Saved")
+    assert _posts(station, "/api/hub") == [HUB_FORM]
+    assert _posts(station, "/api/experimental") == ([{"lora": True}] if lora else [])
+
+
+def _flog_line(lang, en):
+    if en == "Internal log error":
+        return "Internal log error" if lang == "en" else "Interner Log: Fehler"
+    return "Internal log 4.9 of 9.8 MB free" if lang == "en" else "Interner Log 4,9 von 9,8 MB frei"
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+@pytest.mark.parametrize(
+    "flog,want",
+    [
+        (
+            {"state": "ok", "total_kb": 9984, "free_kb": 5000},
+            ("No SD card", "Internal log 4.9 of 9.8 MB free"),
+        ),
+        ({"state": "error", "total_kb": None, "free_kb": None}, ("No SD card", "Internal log error")),
+        ({"state": "none", "total_kb": None, "free_kb": None}, ("No SD card",)),
+        (None, ("No SD card",)),  # an older firmware without device.flog
+    ],
+)
+def test_storage_row_shows_the_flash_log(station, locale, lang, flog, want):
+    """Without a card, Device status' Storage row adds the satellite's own flash log.
+
+    .. test:: Without a card, the Storage row shows the flash log: free MB with one decimal (DE: comma); state none or no `flog` key leaves the row as before
+       :id: T_FW_FLASH_LOG_UI
+       :links: R_FW_FLASH_LOG
+    """
+    dev = station.fixtures["station"]["/api/state"]["device"]
+    dev["sd"].update(state="absent", total_mb=None, free_mb=None)
+    if flog is None:
+        dev.pop("flog", None)
+    else:
+        dev["flog"] = flog
+    text = " · ".join(tr(w, lang) if w == "No SD card" else _flog_line(lang, w) for w in want)
+    with _open(station, "/", locale=locale) as pg:
+        _device_status(pg)
+        card = pg.locator("#app .card", has=pg.get_by_role("heading", name=tr("Satellite", lang), exact=True))
+        row = card.locator(".row", has=pg.get_by_text(tr("Storage", lang), exact=True))
+        expect(row.locator(".val")).to_have_text(text)

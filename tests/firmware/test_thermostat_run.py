@@ -77,7 +77,10 @@ def test_hold_stays_while_a_stop_is_pending(cli, tmp_path):
        :id: T_FW_THERMOSTAT_RUN_PENDING_STOP
        :links: R_FW_THERMOSTAT_RUN
     """
-    mark = len(run(cli, tmp_path, STARTED))
+    (tmp_path / "m").mkdir()
+    mark = len(
+        run(cli, tmp_path / "m", STARTED)
+    )  # its own kv: the stored AUTO flag would resume in the next run
     out = run(cli, tmp_path, [*STARTED, "on 0", f"rc {BUSY}", "now 2000", "tick", "now 3000", "tick",
                               f"done {OK}", "now 3500", OFF_HEATER, "tick", "state"])  # fmt: skip
     tail = out[mark:]
@@ -369,3 +372,171 @@ def test_eta_after_six_minutes_of_rise(cli, tmp_path):
         states[12]["active"] == "bed" and states[12]["eta_s"] is None
     )  # a new thermometer starts a new series
     assert states[-1]["eta_s"] is None and states[-1]["eta_ends_first"] is False
+
+
+CONT6 = frame("airheater", Installed=1, NormalOperation=1, PermanentOperation=1, HeatingLevel=6)
+COLD = [*SETUP[:-1], "target 1600", "sensor cabin 1480"]  # 14.8 C, target 16.0 C: the demand is level 2
+ADOPTED = [*COLD, CONT6, "auto", "tick"]  # AUTO takes Dauerbetrieb over at level 6
+REBOOT = ["init", "ref cabin", "target 1600", "now 100000"]  # the CLI sets ref/target in RAM only
+
+
+def evts(out, e):
+    return [
+        json.loads("{" + s[4:] + "}") for s in out if s.startswith('REC "ev":"evt"') and f'"e":"{e}"' in s
+    ]
+
+
+def test_takeover_below_the_target_keeps_the_level(cli, tmp_path):
+    """The van case: Dauerbetrieb at level 6, 14.8 C, target 16.0 C. AUTO takes it over without a lower level.
+
+    .. test:: Thermostat runner: a takeover below the target sends no lower level
+       :id: T_FW_THERMOSTAT_RUN_TAKEOVER_COLD
+       :links: R_FW_THERMOSTAT_RUN, R_THERMOSTAT_SESSION
+    """
+    out = run(cli, tmp_path, [*ADOPTED, "state"])
+    st = state(out)
+    assert (st["mode"], st["reason"], submits(out)) == ("AUTO", "ADOPT_CONTINUOUS", [])
+
+
+def test_auto_resumes_after_a_reboot_while_the_heater_heats(cli, tmp_path):
+    """AUTO was on and the satellite reboots while Dauerbetrieb runs: the first step with a fresh heater read
+    takes it over again (AUTO_RESUMED) and sends nothing to a heater at its level; the stored flag survives.
+
+    .. test:: Thermostat runner: AUTO resumes after a reboot
+       :id: T_FW_THERMOSTAT_RUN_RESUME
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    out = run(cli, tmp_path, [*ADOPTED, *REBOOT, CONT6, "tick", "state"])
+    tail = out[out.index("LOG thermostat: enabled, AUTO was on: resume") :]
+    st = state(out)
+    assert (st["mode"], st["reason"]) == ("AUTO", "AUTO_RESUMED"), st
+    assert submits(out) == [] and "CONNECT_NOW" in tail
+    assert [e["r"] for e in evts(out, "resume")] == ["AUTO_RESUMED"]
+    out = run(cli, tmp_path, [*COLD, CONT6, "tick", "state"])  # a new process, the flag still stored: again
+    assert state(out)["reason"] == "AUTO_RESUMED"
+
+
+def test_resume_waits_for_the_reference_then_times_out(cli, tmp_path):
+    """After the boot the reference reading comes later than the heater read: the resume waits for it. Without
+    it the resume ends after CALI_THERMO_RESUME_WAIT_MS, AUTO stays off and the flag is cleared.
+
+    .. test:: Thermostat runner: a resume waits for a late reference, then times out
+       :id: T_FW_THERMOSTAT_RUN_RESUME_WAIT
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    base = [*ADOPTED, *REBOOT, "sensor cabin -", CONT6, "tick", "state"]
+    out = run(cli, tmp_path, [*base, "now 101000", "sensor cabin 1480", "now 161000", "tick", "state"])
+    states = [json.loads(s[7:])["thermostat"] for s in out if s.startswith("THERMO ")]
+    assert states[-2]["mode"] == "OFF" and states[-1]["reason"] == "AUTO_RESUMED", states
+    out = run(
+        cli,
+        tmp_path,
+        [*base, "now 700001", "tick", "state", *REBOOT, "sensor cabin 1480", CONT6, "tick", "state"],
+    )
+    states = [json.loads(s[7:])["thermostat"] for s in out if s.startswith("THERMO ")]
+    assert [s["mode"] for s in states[-2:]] == ["OFF", "OFF"] and submits(out) == []
+    assert "timeout" in [e["r"] for e in evts(out, "resume")]
+
+
+@pytest.mark.parametrize(
+    "before, at_boot",
+    [
+        ([], [OFF_HEATER]),  # the heater stopped while the satellite was down: nothing is started
+        (
+            ["stop", f"done {OK}", "now 2000", OFF_HEATER, "tick", "now 3000", CONT6],
+            [CONT6],
+        ),  # owner OFF first
+    ],
+)
+def test_no_resume_after_an_auto_end_or_an_off_heater(cli, tmp_path, before, at_boot):
+    """An off heater after the boot ends the resume without a command; an AUTO that ended before the boot
+    (here an owner OFF) is not resumed.
+
+    .. test:: Thermostat runner: no resume after an AUTO end or with an off heater
+       :id: T_FW_THERMOSTAT_RUN_NO_RESUME
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    out = run(cli, tmp_path, [*ADOPTED, *before, *REBOOT, *at_boot, "tick", "state"])
+    st = state(out)
+    assert st["mode"] == "OFF" and st["reason"] != "AUTO_RESUMED", st
+    assert [s for s in submits(out) if s != "permanent off"] == []
+
+
+STOPPING = [*STARTED, "ready 0", "now 2000", "tick"]  # AUTO runs at level 6, then the link goes down
+BOOT = ["init", "ref cabin", "target 2100", "set period_ms 1000", "now 100000"]  # RAM-only settings again
+
+
+@pytest.mark.parametrize("cut", ["stop", "on 0"])
+def test_a_stop_waiting_in_stopping_survives_a_reboot(cli, tmp_path, cut):
+    """The owner's OFF (or the feature switched off) while the link is down waits in STOPPING. The satellite
+    reboots before the link is back: the stop is restored from kv, the session is held, and with the link and a
+    fresh heater read the satellite sends it. Once the stop is applied the record is gone: the next boot is OFF.
+
+    .. test:: Thermostat runner: a stop waiting in STOPPING survives a reboot
+       :id: T_FW_THERMOSTAT_RUN_STOP_REBOOT
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    out = run(cli, tmp_path, [*STOPPING, cut, "tick", "state"])
+    assert state(out)["mode"] == "STOPPING" and "power off" not in submits(out)
+    out = run(cli, tmp_path, [*BOOT, "tick", "state", "ready 1", "now 101000", RUNNING, "tick", "state"])
+    states = [json.loads(s[7:])["thermostat"] for s in out if s.startswith("THERMO ")]
+    assert states[0]["mode"] == "STOPPING" and "HOLD 1" in out, states
+    assert submits(out) == ["power off"] and states[1]["mode"] == "OFF", states
+    out = run(
+        cli, tmp_path, [*BOOT, "ready 1", RUNNING, "tick", f"done {OK}", "now 102000", OFF_HEATER, "tick"]
+    )
+    assert submits(out) == ["power off"]  # sent before the last boot, not read back: owed and sent again
+    out = run(cli, tmp_path, [*BOOT, "ready 1", RUNNING, "tick", "state"])
+    assert state(out)["mode"] == "OFF" and submits(out) == []
+
+
+def test_a_restored_stop_keeps_the_snapshot_check(cli, tmp_path):
+    """A stop restored after a reboot stops only the heater the satellite left: a level changed at the panel
+    meanwhile gives STOP_DROPPED and no command.
+
+    .. test:: Thermostat runner: a restored stop keeps the snapshot check
+       :id: T_FW_THERMOSTAT_RUN_STOP_REBOOT_SNAPSHOT
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    run(cli, tmp_path, [*STOPPING, "stop", "tick"])
+    lvl9 = frame("airheater", Installed=1, NormalOperation=1, PermanentOperation=0, HeatingLevel=9)
+    out = run(cli, tmp_path, [*BOOT, "ready 1", lvl9, "tick", "state"])
+    st = state(out)
+    assert (st["mode"], st["reason"], submits(out)) == ("OFF", "STOP_DROPPED", []), st
+
+
+@pytest.mark.parametrize(
+    "taps, mode, sent",
+    [
+        (["auto"], "AUTO", []),  # the owner's last request is AUTO: the heater is taken over, not stopped
+        (["auto", "stop"], "OFF", ["power off"]),  # an OFF after it: the held stop goes out
+        (
+            ["auto", "ign 1"],
+            "OFF",
+            ["power off"],
+        ),  # a refused AUTO: the owner's stop goes out at the next step
+    ],
+)
+def test_owner_auto_in_stopping_waits_for_the_link(cli, tmp_path, taps, mode, sent):
+    """The owner taps OFF with the link down (STOPPING), then AUTO. The AUTO waits for the link as long as the
+    owner's stop waits (here 60 s, longer than CALI_THERMO_LINK_WAIT_MS) and then gets the entry checks: it
+    replaces the owner's stop, and its record: a reboot then resumes AUTO and sends no stop. An OFF after the AUTO
+    ends that wait, and the held stop goes out; so does it after a refused AUTO.
+
+    .. test:: Thermostat runner: the owner's last request wins in STOPPING
+       :id: T_FW_THERMOSTAT_RUN_STOPPING_LAST_WINS
+       :links: R_FW_THERMOSTAT_RUN
+    """
+    script = [*STOPPING, "stop", "tick"]
+    for i, tap in enumerate(taps):
+        script += [f"now {3000 + i * 1000}", tap, "tick"]
+    out = run(cli, tmp_path, [*script, "now 63000", "tick", "ready 1", RUNNING, "now 64000", "tick",
+                              "now 66000", "tick", "state"])  # fmt: skip
+    st = state(out)
+    assert st["mode"] == mode and submits(out)[3:] == sent, (st, submits(out))
+    if mode == "AUTO":
+        out = run(
+            cli, tmp_path, [*SETUP[:-2], RUNNING, "sensor cabin 1700", "tick", "state"]
+        )  # all inputs in
+        st = state(out)
+        assert (st["mode"], st["reason"]) == ("AUTO", "AUTO_RESUMED") and "power off" not in submits(out), st

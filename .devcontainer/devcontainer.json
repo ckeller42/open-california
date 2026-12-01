@@ -1,0 +1,11 @@
+{
+  "name": "open-california",
+  "build": { "dockerfile": "Dockerfile", "context": ".." },
+  "remoteUser": "ubuntu",
+  "updateRemoteUserUID": true,
+  "containerEnv": { "PYTHON": "/opt/docs/bin/python" },
+  "postCreateCommand": "pre-commit install",
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python", "charliermarsh.ruff", "ms-vscode.cpptools"] }
+  }
+}

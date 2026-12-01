@@ -409,6 +409,8 @@ class CamperDevice:
             reset_on_fail = os.environ.get("CALICTL_ADAPTER_RESET") == "1"
         last = None
         for attempt in range(3):
+            if not self.paired:  # an unpair (serve, no lock) landed during the retries: stop
+                raise ConnectionUnavailable("not paired: the unit was unpaired")
             try:
                 client = BleakClient(self.addr, timeout=self.connect_timeout, adapter=self.adapter)
                 await client.connect()

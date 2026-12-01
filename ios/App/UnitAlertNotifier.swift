@@ -6,6 +6,8 @@ import UserNotifications
 /// - Requirement: R_IOS_ALERTS
 protocol UnitAlertNotifier {
     func post(_ alerts: [UnitAlert])
+    /// Removes the delivered and pending notification of each alert id that has cleared.
+    func withdraw(_ ids: [String])
 }
 
 /// The real notifier: one local notification per alert, the alert's id as the request identifier so
@@ -23,5 +25,11 @@ struct SystemAlertNotifier: UnitAlertNotifier {
             content.sound = .default
             center.add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
         }
+    }
+
+    func withdraw(_ ids: [String]) {
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 }

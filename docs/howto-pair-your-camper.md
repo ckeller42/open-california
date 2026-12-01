@@ -60,6 +60,37 @@ can make that window run out. Before you open the wizard:
    the pairing is saved to the daemon and survives a reboot; no further action is needed. (The
    `CALICTL_ADDR=` line under **Advanced** only matters if you reflash the Pi.)
 
+## Pairing in one picture
+
+The steps above, with what the satellite and the unit say to each other.
+
+````{spec} Pairing the satellite with the unit
+:id: S_HOWTO_PAIR_SEQ
+:links: R_FW_PAIRING_WIZARD, R_FW_PAIRING_SM, R_PAIRING_SM
+
+```mermaid
+sequenceDiagram
+actor O as Owner
+participant U as Camper unit
+participant P as Phone (web UI)
+participant E as Satellite
+O->>U: close the California On Tour app on the phone
+O->>U: Einstellungen, Bluetooth, Gerät verbinden
+U-->>O: Passcode: ---
+O->>P: wizard Pair step, Pair now
+P->>E: start pairing
+E->>U: BLE connect, pairing request
+U-->>O: 6-digit passcode
+O->>P: type the passcode, Send (within about 30 s)
+P->>E: passcode
+E->>U: passkey entry
+U-->>E: bonded
+E-->>P: ✓ Paired, unit address
+Note over E,U: bond is stored, survives a reboot
+
+```
+````
+
 ## If something goes wrong
 
 If pairing fails, the wizard shows one of a small set of messages, plus a hint for what to do
@@ -77,7 +108,13 @@ next:
 Each error step has a **Try again** button that restarts the flow from scanning, and (once a
 pairing exists to lose) an **Unpair…** button — the same action as **⋮ → Device status → Unpair…**, with the same
 confirm, *"Unpair the camper unit? Data stops until you pair again."* It clears calictl's half of
-a broken pairing and drops you back at the checklist to pair again.
+a broken pairing and drops you back at the checklist to pair again. **Unpair…** shows only while no
+flow runs (the idle, error and paired steps): the unit's pairing state machine ignores an unpair
+in the middle of a flow. While a flow runs, press **Cancel** first.
+
+While a flow runs, the wizard asks for its state every second. **New code** cancels the flow and
+starts a new one at once; an answer to a question asked before that is ignored, so the wizard always
+follows the new flow to its code step.
 
 ## After the unit's Bluetooth was reset
 

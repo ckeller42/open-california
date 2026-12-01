@@ -17,7 +17,7 @@ DISPLAY_DIAG_KEYS = frozenset({"lux", "prox", "motion", "dfs", "pm"})
 EXT_ENTRY_KEYS = frozenset({"type", "age_s"})  # every ext.<alias> entry: these + its type's fields
 SENSORS_KEYS = frozenset({"configured", "seen", "scan"})  # GET /api/sensors (R_FW_SENSORS)
 SENSOR_CFG_KEYS = frozenset({"id", "type", "alias", "last_seen_s", "value", "has_key"})  # .configured[]
-SENSOR_SEEN_KEYS = frozenset({"id", "type", "model", "rssi"})  # .seen[]
+SENSOR_SEEN_KEYS = frozenset({"id", "type", "model", "rssi", "value"})  # .seen[]
 DEVICE_KEYS = frozenset(
     {
         "pairing",
@@ -30,6 +30,7 @@ DEVICE_KEYS = frozenset(
         "ota",
         "time",
         "sd",
+        "flog",
         "battery",
         "auto_camper",
         "pi_wake",
@@ -38,6 +39,7 @@ DEVICE_KEYS = frozenset(
         "ux",
         "experimental",
         "energy",
+        "hub",
         "water_held",
     }
 )  # /api/state device
@@ -93,6 +95,7 @@ TIME_KEYS = frozenset({"source", "synced", "boot"})  # /api/state device.time (R
 EXPERIMENTAL_KEYS = frozenset({"sensors", "lora"})  # device.experimental (R_FW_EXPERIMENTAL, R_FW_LORA)
 ENERGY_KEYS = frozenset({"boot", "solar_wh", "load_wh", "batt_net_wh", "load_a"})  # device.energy
 SD_KEYS = frozenset({"state", "total_mb", "free_mb", "dropped"})  # device.sd (R_FW_SD_LOG)
+FLOG_KEYS = frozenset({"state", "total_kb", "free_kb"})  # device.flog (R_FW_FLASH_LOG)
 RES_KEYS = frozenset({"heap_free_kb", "heap_min_kb", "psram_free_kb", "cpu_pct"})  # device.res (diag only)
 BLE_KEYS = frozenset({"mode", "exp", "idle_min", "rest_poll_min"})  # /api/state device.ble
 BATTERY_KEYS = frozenset({"pct", "mv", "usb", "charging", "runtime_min"})  # device.battery (R_FW_BATTERY)
