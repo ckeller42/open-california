@@ -2068,13 +2068,11 @@ stateDiagram-v2
   POSTING --> SWITCH_OFF : answer or poll, mode OFF or STOPPING
   POSTING --> SWITCH_ON : answer or poll, mode not OFF or STOPPING
   POSTING --> POSTING : 409 stale_rev, reload, toast try again
-  %% BUG: a queued change other than OFF is dropped without a word when THERMO became null before it ran
+  POSTING --> POSTING : a queued change finds no state, toast not sent, nothing POSTed
   SWITCH_OFF --> NO_CARD : a poll fails or answers 404
   SWITCH_ON --> NO_CARD : a poll fails or answers 404
 ```
 `````
-
-Known bug: a queued change other than OFF is dropped without a message when the card went away before it ran ([open issue](https://github.com/ckeller42/open-california/issues/608)).
 
 Source: `calictl/webui/app.js: thermoLoad()`, `thermoPost()`, the AUTO switch and the stepper in the
 card builder, `thermoConfirmText()`. The POSTs run one after the other (`thermoChain`); `thermoBusy`
@@ -2088,6 +2086,7 @@ counts them, and `thermoWant` shows the tapped target until all have returned.
 | `SWITCH_ON` | tap | `POSTING` | `{"mode":"OFF"}` without `rev` (a stop is never blocked) |
 | any card | minus or plus | `POSTING` | `{"target":…,"rev":…}`, shown at once |
 | `POSTING` | 409 `stale_rev` | `POSTING` | reload, "changed elsewhere" toast |
+| `POSTING` | a queued change other than OFF finds no state (the card went away) | `POSTING` | not sent, "not available" toast |
 | any card | a failed or empty GET | `NO_CARD` | the card goes away until the next good poll |
 
 Invariants: an AUTO start always passes the confirm; a stop never carries `rev`.
