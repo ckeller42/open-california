@@ -992,6 +992,8 @@ window.STRINGS_DE = {
     "Jetzt am Bedienteil „Dauerbetrieb“ einschalten und mit „Ja“ bestätigen. Wartet noch {m}:{ss} min.",
   "The thermostat was changed elsewhere — reloaded, please try again":
     "Das Thermostat wurde anderswo geändert — neu geladen, bitte noch einmal versuchen",
+  "The thermostat is not available — the change was not sent":
+    "Das Thermostat ist nicht verfügbar — die Änderung wurde nicht gesendet",
   "Couldn't change the thermostat": "Thermostat konnte nicht geändert werden",
   "AUTO is on": "AUTO ist an",
   "Air heater not installed": "Luftstandheizung nicht verbaut",

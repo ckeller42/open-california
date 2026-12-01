@@ -279,6 +279,22 @@ def test_stale_rev_reloads_and_tells_the_user(stub):
         assert not errors, errors
 
 
+@pytest.mark.parametrize(
+    "lang, want", [("en", "the change was not sent"), ("de", "die Änderung wurde nicht gesendet")]
+)
+def test_change_queued_while_the_card_goes_away_is_reported(stub, error_gated_page, lang, want):
+    """A change other than OFF that finds no thermostat state when its turn comes is not sent: the
+    owner is told instead of the change vanishing."""
+    _enable(stub)
+    cm, pg = _open(stub, error_gated_page, lang)
+    try:
+        pg.evaluate("() => { THERMO = null; thermoPost({ target: 2200 }); }")
+        expect(pg.locator(".toast")).to_contain_text(want)
+        assert stub.thermostat_posts == []
+    finally:
+        cm.__exit__(None, None, None)
+
+
 @pytest.mark.parametrize("lang", ["en", "de"])
 def test_reason_text_en_and_de(stub, error_gated_page, lang):
     # the ignition may be on OR not yet known (-1): the text claims neither alone
