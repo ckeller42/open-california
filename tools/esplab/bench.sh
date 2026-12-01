@@ -32,8 +32,8 @@ port() {   # the board: HIL_PORT (else ESP_PORT), like hil.sh: an explicit Espre
     local p="${HIL_PORT:-${ESP_PORT:-}}"
     [ -n "$p" ] || die "HIL_PORT is not set: name the board by its /dev/serial/by-id/usb-Espressif_... path"
     case "$p" in "${BENCH_PORT_DIR:-/dev/serial/by-id}"/usb-Espressif*) ;; *) die "$p is not a /dev/serial/by-id/usb-Espressif_... path" ;; esac
-    [ -e "$p" ] || die "$p does not exist (is the board plugged in?)"
     [ "$(readlink -f "$p")" != /dev/ttyUSB0 ] || die "$p resolves to /dev/ttyUSB0: never this board"
+    [ -e "$p" ] || die "$p does not exist (is the board plugged in?)"
     echo "$p"
 }
 
