@@ -1656,6 +1656,24 @@ static int hub_valid(hub_req_t *r) {
     return strncmp(r->c.url, "wss://", 6) == 0;
 }
 
+/* A hub_cfg blob from a settings backup: the same rules as POST /api/hub (hub_valid), each field NUL-terminated
+ * inside its slot. The backup's restore check (BACKUP_KEYS). */
+static int hub_cfg_blob_ok(const void *raw, size_t n) {
+    static hub_req_t r;   /* static, like api_hub's: holds the passwords, wiped before return */
+    int ok;
+    if (n != sizeof r.c) return 0;
+    memcpy(&r.c, raw, sizeof r.c);
+    for (int i = 0; i < H_N; i++) {
+        size_t cap;
+        const char *v = hub_slot(&r.c, i, &cap);
+        const char *z = memchr(v, 0, cap);
+        r.len[i] = z ? (size_t)(z - v) : cap;   /* cap: no NUL, hub_valid refuses it */
+    }
+    ok = hub_valid(&r);
+    cali_wipe(&r, sizeof r);
+    return ok;
+}
+
 static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
     static hub_req_t r;   /* static: the host task stack; holds the passwords, wiped before return */
     static cali_hub_cfg_t old;
@@ -1834,7 +1852,7 @@ typedef struct {
 static const backup_key_t BACKUP_KEYS[] = {
     {CALI_WIFI_KEY_SSID, 1, NET_SSID_MAX, 0, 0, NULL},
     {CALI_WIFI_KEY_PSK, NET_PSK_MIN, NET_PSK_MAX, 0, 0, NULL},
-    {CALI_HUB_CFG_KEY, sizeof(cali_hub_cfg_t), sizeof(cali_hub_cfg_t), 0, 0, NULL},
+    {CALI_HUB_CFG_KEY, sizeof(cali_hub_cfg_t), sizeof(cali_hub_cfg_t), 0, 0, hub_cfg_blob_ok},
     {CALI_HUB_KEY_KEY, 16, 16, 0, 0, NULL},
     {CALI_LORA_CMD_CTR_KEY, 2, 2, 0, 0xffff, NULL},
     {"sens_list", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_blob_ok},
@@ -2002,6 +2020,7 @@ static void api_backup(const cali_http_req_t *req, cali_http_resp_t *resp) {
         }
     if (bad) {
         cali_wipe(s_bk_raw, sizeof s_bk_raw);
+        cali_wipe(s_bk_b64, sizeof s_bk_b64);
         cali_wipe(s_json, sizeof s_json);
         SET_CONST(resp, 500, ERR_STORE);
         return;

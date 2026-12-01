@@ -4307,6 +4307,13 @@ RESTORE_ORDER = [  # web.c BACKUP_KEYS order: the "restored" list
 ]
 
 
+def _hub_blob(**over):
+    """A cali_hub_cfg_t blob (van 24, url 96, user 32, pass 48, app_user 32, app_pass 48), NUL-padded."""
+    v = {**HUB_CFG, **over}
+    sizes = (("van", 24), ("url", 96), ("user", 32), ("pass", 48), ("app_user", 32), ("app_pass", 48))
+    return b"".join(v[k].encode().ljust(n, b"\0")[:n] for k, n in sizes)
+
+
 def _wifi_backup(**kv):
     return json.dumps(
         {
@@ -4358,6 +4365,13 @@ def test_restore_only_on_a_fresh_board(web_cli):
         _wifi_backup(cccd_x=base64.b64encode(bytes(8)).decode()),
         _wifi_backup(lora_dev=base64.b64encode(bytes(24)).decode()),
         _wifi_backup(hub_cfg=base64.b64encode(bytes(279)).decode()),  # one byte short of cali_hub_cfg_t
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="van/1")).decode()),  # not one MQTT topic level
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="van#")).decode()),
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="v+")).decode()),
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(url="mqtt://broker.example")).decode()),  # not wss://
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(user="a*b")).decode()),  # the hub QR's separator
+        _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="x" * 24)).decode()),  # no NUL in the field
+        _wifi_backup(hub_cfg=base64.b64encode(bytes(280)).decode()),  # every field empty
         _wifi_backup(hub_key=base64.b64encode(bytes(15)).decode()),
         _wifi_backup(sens_list=base64.b64encode(bytes([17]) + SENS_LIST[1:]).decode()),  # 17 entries
         _wifi_backup(sens_list=base64.b64encode(SENS_LIST[:-1]).decode()),

@@ -2868,7 +2868,7 @@ Restored onto the same board (after a wipe or a reflash), the file also keeps th
 | Key | Content | Restore check |
 |---|---|---|
 | `wifi_ssid`, `wifi_psk` | The home WiFi | 1–32 / 8–63 bytes |
-| `hub_cfg` | Remote hub: URL, van, both users and passwords | `sizeof(cali_hub_cfg_t)` (280 B) |
+| `hub_cfg` | Remote hub: URL, van, both users and passwords | `sizeof(cali_hub_cfg_t)` (280 B), and the rules of `POST /api/hub`: every field set, no `*`, `url` `wss://`, `van` `[A-Za-z0-9_-]` |
 | `hub_key` | The hub data key (AES-128) | 16 B |
 | `lora_cmd_ctr` | The last accepted LoRa command counter (sealed with `hub_key`) | 2 B |
 | `sens_list` | The external sensors: type, address, key, alias | this build's size, at most 16 entries |
