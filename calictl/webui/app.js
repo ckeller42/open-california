@@ -4650,7 +4650,12 @@ function thermoPost(patch) {
   const off = Object.keys(patch).length === 1 && patch.mode === "OFF";
   thermoBusy++;
   thermoChain = thermoChain.then(async () => {
-    if (!THERMO && !off) { if (--thermoBusy === 0) thermoWant = null; return; }
+    if (!THERMO && !off) {   // the card went away before this change ran: say so, never drop it silently
+      toast("The thermostat is not available — the change was not sent", "warn");
+      if (--thermoBusy === 0) thermoWant = null;
+      render();
+      return;
+    }
     try {
       const body = off ? patch : Object.assign({}, patch, { rev: /** @type {Thermo} */ (THERMO).rev });
       const r = await api("/api/thermostat", { method: "POST", headers: { "Content-Type": "application/json" },
