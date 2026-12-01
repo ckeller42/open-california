@@ -4379,6 +4379,14 @@ def test_restore_only_on_a_fresh_board(web_cli):
             sens_list=base64.b64encode(SENS_LIST[:1] + b"\x04" + SENS_LIST[2:]).decode()
         ),  # no type 4
         _wifi_backup(sec_our_01=base64.b64encode(bytes(40)).decode()),  # a slot with a leading zero
+        _wifi_backup(  # two sensors with the same alias: one ext key, one reading lost
+            sens_list=base64.b64encode(
+                (
+                    bytes([2]) + SENS_ENTRY + SENS_ENTRY[:2] + bytes.fromhex("AABBCCDDEE00") + SENS_ENTRY[8:]
+                ).ljust(len(SENS_LIST), b"\0")
+            ).decode()
+        ),
+        _wifi_backup(disp_min="Mg==", disp_max="FA=="),  # 50 / 20: each in range, min not below max
         _wifi_backup(th_cfg=base64.b64encode(bytes(40)).decode()),  # no version this build loads
         _wifi_backup(ph_soc="ZQ=="),  # 101
         _wifi_backup(disp_off="zQ=="),  # -51
@@ -4537,6 +4545,47 @@ def test_restore_restart_is_never_later_than_10_s(web_cli):
     # the answer goes out within the first polls after 1000000 ms (10 ms each); the restart at its bound
     (at,) = [int(x.split()[1]) for x in other if x.startswith("RESTART ")]
     assert 1_000_000 + 10_000 <= at <= 1_000_000 + 10_100
+
+
+def test_restore_checks_the_display_pair_with_the_stored_value(web_cli):
+    """disp_min and disp_max are checked as the pair the display loads (min below max): a file value with
+    this board's stored other one. Stored max 20, file min 50: refused, nothing written; file min 10: restored.
+
+    .. test:: POST /api/restore checks disp_min below disp_max, a missing one taken from this board
+       :id: T_FW_RESTORE_DISPLAY_PAIR
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        "kvhex disp_max 14",
+        ("POST", "/api/restore", _wifi_backup(disp_min="Mg==")),
+        "kv wifi_ssid",
+        ("POST", "/api/restore", _wifi_backup(disp_min="Cg==")),
+        "kvx disp_min",
+    )
+    assert (rs[0].status, rs[0].json()["error"]) == (400, "bad_value") and "KV <missing>" in other
+    assert rs[1].status == 200 and "KVX 0a" in other
+
+
+def test_restore_waits_for_a_running_wifi_join(web_cli):
+    """A join the wizard started still runs (WiFi mode off: neither hotspot-only nor station): its failure
+    would clear the credentials a restore stored meanwhile, so the restore answers 409 busy and writes nothing.
+
+    .. test:: POST /api/restore answers 409 busy while a WiFi join runs
+       :id: T_FW_RESTORE_JOIN_BUSY
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        ("POST", "/api/wifi", '{"ssid":"typed","psk":"typed-psk-1"}'),
+        "wifi connecting",
+        ("POST", "/api/restore", _wifi_backup()),
+        "kv wifi_ssid",
+    )
+    assert (rs[-1].status, rs[-1].json()) == (409, {"ok": False, "error": "busy"})
+    assert "KV typed" in other
 
 
 def test_restore_of_an_open_network_stores_an_empty_psk(web_cli):

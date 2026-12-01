@@ -2037,6 +2037,7 @@ typedef struct {
     int same;                /* pass 1: "dev" is this board, the bond keys are written too */
     uint32_t seen;           /* bit i = BACKUP_KEYS[i] */
     uint32_t bond[3];        /* bit n = BOND_PREFIX[t] slot n */
+    int disp_min, disp_max;  /* the file's values, -1 absent: checked as the pair the display loads */
     char fmt[16], dev[16];
 } restore_t;
 
@@ -2068,6 +2069,8 @@ static int restore_kv(cursor_t *c, restore_t *r) {
             r->bad = 1;
         } else {
             r->seen |= 1u << k;
+            if (strcmp(key, "disp_min") == 0) r->disp_min = s_bk_raw[0];
+            if (strcmp(key, "disp_max") == 0) r->disp_max = s_bk_raw[0];
             if (r->write && cali_kv_set(BACKUP_KEYS[k].key, s_bk_raw, (size_t)n) != 0) r->store = 1;
         }
         if (expect(c, ',') == 0) continue;
@@ -2089,6 +2092,20 @@ static void bond_name(cali_json_t *j, int t, int n) {
     char key[CALI_KV_KEY_MAX + 1];
     snprintf(key, sizeof key, "%s%d", BOND_PREFIX[t], n);
     cali_json_str(j, key);
+}
+
+/* disp_min below disp_max, as display_cfg.c loads them: a value the file leaves out is this board's stored one
+ * (else the default). 1 the pair loads, 0 the display would fall back to every default. */
+static int restore_disp_ok(const restore_t *r) {
+    cali_display_cfg_t c = CALI_DISPLAY_CFG_DEFAULT;
+    uint8_t b;
+    size_t n = 1;
+    if (cali_kv_get("disp_min", &b, &n) == CALI_KV_OK && n == 1) c.min_pct = b;
+    n = 1;
+    if (cali_kv_get("disp_max", &b, &n) == CALI_KV_OK && n == 1) c.max_pct = b;
+    if (r->disp_min >= 0) c.min_pct = (uint8_t)r->disp_min;
+    if (r->disp_max >= 0) c.max_pct = (uint8_t)r->disp_max;
+    return c.min_pct < c.max_pct;
 }
 
 /* A fresh board: a first-time setup is pending, or no WiFi was ever stored (a new board on its hotspot). */
@@ -2114,12 +2131,17 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
         SET_CONST(resp, 409, ERR_NOT_FRESH);
         return;
     }
+    if (wifi_mode() == CALI_WIFI_MODE_OFF) {   /* a join runs: its failure would clear the restored WiFi */
+        SET_CONST(resp, 409, ERR_BUSY);
+        return;
+    }
     for (pass = 0; pass < 2; pass++) {   /* 0 checks everything, 1 writes: nothing is written unless all is valid */
         if (pass == 1 && cali_setup_pending_set(1) != 0) {   /* a failed write below stays retryable (fresh) */
             SET_CONST(resp, 500, ERR_STORE);
             break;
         }
         memset(&r, 0, sizeof r);
+        r.disp_min = r.disp_max = -1;
         r.write = pass;
         r.same = same;
         seen = parse_body(req->body, req->body_len, NAMES, N_OF(NAMES), restore_field, &r);
@@ -2127,7 +2149,7 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
             SET_CONST(resp, 400, ERR_BAD_JSON);
             break;
         }
-        if (strcmp(r.fmt, BACKUP_FORMAT) != 0 || r.bad || !r.seen) {
+        if (strcmp(r.fmt, BACKUP_FORMAT) != 0 || r.bad || !r.seen || !restore_disp_ok(&r)) {
             SET_CONST(resp, 400, ERR_BAD_VALUE);
             break;
         }

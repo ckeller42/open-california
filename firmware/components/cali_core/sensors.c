@@ -243,8 +243,11 @@ int cali_sensors_blob_ok(const void *raw, size_t n) { return n == sizeof s_cfg &
 int cali_sensors_restore_ok(const void *raw, size_t n) {
     const sens_list_t *l = raw;
     if (!cali_sensors_blob_ok(raw, n)) return 0;
-    for (int i = 0; i < l->n; i++)
+    for (int i = 0; i < l->n; i++) {
         if (l->e[i].type >= NTYPES) return 0;   /* load() would drop it: refuse instead of a silent loss */
+        for (int k = 0; k < i; k++)   /* one alias = one ext key in /api/state: a second one would be lost */
+            if (strncmp(l->e[k].alias, l->e[i].alias, sizeof l->e[i].alias) == 0) return 0;
+    }
     return 1;
 }
 

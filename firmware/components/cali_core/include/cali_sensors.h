@@ -73,7 +73,7 @@ int cali_sensors_blob_ok(const void *raw, size_t n);
 
 /**
  * @brief The settings restore's check of a sens_list record (R_FW_SETTINGS_BACKUP): cali_sensors_blob_ok, and
- *        every entry has a sensor type this build knows (load would drop another one).
+ *        every entry has a sensor type this build knows (load would drop another one), and no alias twice.
  * @param raw The record (its first byte is the entry count). @param n Its length in bytes.
  * @return 1 it restores, 0 it does not.
  */

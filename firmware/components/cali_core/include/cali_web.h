@@ -383,7 +383,8 @@
  *   bond slot (cali_bond_rec_size); `dev` = cali_ble_own_addr, left out when unknown. Over the hub: 403 `local_only`.
  * - `POST /api/restore` (R_FW_SETTINGS_BACKUP): that JSON (`format` and `kv` required, `fw` optional), in
  *   every WiFi mode, but only while a first-time setup is pending or no `wifi_ssid` is stored (else 409
- *   `not_fresh`). 400 `bad_json` (not that shape), 400 `bad_value` (another format, an empty `kv`, a key
+ *   `not_fresh`), and not while a WiFi join runs (409 `busy`). 400 `bad_json` (not that shape),
+ *   400 `bad_value` (another format, an empty `kv`, a key
  *   not in the allow-list or twice, bad base64, a value of a length or range this build does not load);
  *   nothing is written unless every key checks. Then it writes every key (with WiFi also `wifi_ok` "1"; a
  *   `wifi_ssid` without `wifi_psk` also erases `wifi_psk`), erases `setup_qr`, answers 200
