@@ -627,17 +627,20 @@ function rsAppFileCode(d) {
 function rsAppFile() {
   const file = h("input", { type: "file", accept: ".json", id: "rs-appfile", hidden: "" });
   file.onchange = async () => {
-    const f = file.files && file.files[0];
+    const f = file.files && file.files[0], gen = rsGen;
     file.value = "";
     if (!f) return;
     /** @type {any} */
     let d = null;
     try { d = JSON.parse(await f.text()); } catch (e) { /* not JSON: d stays null */ }
+    if (gen !== rsGen) return;   // the van was removed while the file was read
     const code = rsAppFileCode(d);
     if (!code) { rsMsg = "Not an app file of the satellite (oc-app-….json)."; rsRefresh(); return; }
     rsRepairQr(code);   // the same path as a scanned van's code
   };
-  return h("div", null, h("div", { class: "acts" }, h("label", { class: "btn", for: "rs-appfile", id: "rs-appload" }, T("Load from file"))), file);
+  const load = h("button", { type: "button", class: "btn", id: "rs-appload" }, T("Load from file"));
+  load.onclick = () => file.click();   // a button, so the keyboard reaches it (a label on a hidden input is not focusable)
+  return h("div", null, h("div", { class: "acts" }, load), file);
 }
 
 /** @param {string} v @param {string} phase @returns {HTMLElement} */

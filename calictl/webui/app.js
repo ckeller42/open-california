@@ -2780,9 +2780,11 @@ function buildSetup() {
   } else if (step === "wifi") {
     const file = h("input", { id: "restore-file", type: "file", accept: ".json", hidden: "" });
     file.onchange = setupRestore;
+    const restore = satBtn(T("Restore from backup file"), "", "restore-btn");
+    restore.onclick = () => file.click();   // a button, so the keyboard reaches it (a label on a hidden input is not)
     card.append(p(T("No router in the van? Use your phone's hotspot. iPhone: Settings → Personal Hotspot → Maximize Compatibility on.")),
       p(T("Replacing a satellite? Restore the backup file of the old one instead: WiFi and every setting come with it.")),
-      h("div", { class: "btnrow" }, h("label", { class: "btn", for: "restore-file" }, T("Restore from backup file"))), file,
+      h("div", { class: "btnrow" }, restore), file,
       h("p", { class: "note", id: "restore-msg", "aria-live": "polite" }));
     // the join's result under the box, where Connect was tapped
     root.append(satWifiBox(), h("p", { class: "card dcard", id: "setup-next-addr", "aria-live": "polite", hidden: "" }));
@@ -3511,6 +3513,11 @@ async function setupRestore() {
   if (r && r.status === 200 && r.body.ok) {
     say(true, r.body.bond === "restored" ? "Restarting… The camper pairing was kept (the same satellite); set up LoRa again."
       : "Restarting… then pair with the camper (one passkey: the bond cannot be copied) and set up LoRa again.");
+    // the hotspot goes away with the restart: say where the satellite is then (the backup's WiFi)
+    let ssid = "";
+    try { ssid = new TextDecoder().decode(Uint8Array.from(atob(d.kv.wifi_ssid || ""), (c) => c.charCodeAt(0))); } catch (e) { /* no name */ }
+    if (ssid) msg.append(" " + tf("This hotspot closes: join {ssid} with this phone, then open:", { ssid: ssid }) + " ",
+      satLink("http://" + NET_HOSTNAME + ".local"));
   }
   else say(false, r && r.body && r.body.error === "not_fresh" ? "This satellite is set up already: a backup restores only onto a new one." : "Couldn't restore the backup");
 }

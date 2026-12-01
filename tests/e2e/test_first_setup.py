@@ -717,7 +717,8 @@ def _restore_file(pg, body, name="oc-backup-van-1.json"):
 def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
     """A fresh satellite's WiFi step takes the old one's backup file: another file is refused in the page
     (nothing sent); a backup is posted to /api/restore as it is, and the page says what is left to do (pair,
-    LoRa). A satellite that is set up already answers 409 not_fresh, and the page says why.
+    LoRa) and where the satellite is after the restart (the backup's WiFi, calictl-esp.local). The restore
+    control is a button the keyboard reaches. A satellite that is set up already answers 409 not_fresh, and the page says why.
 
     .. test:: The setup wizard restores a settings backup file on a fresh satellite
        :id: T_UX_SETTINGS_RESTORE
@@ -726,7 +727,17 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
     backup = {"format": "oc-backup/1", "fw": "abcdef12", "kv": {"wifi_ssid": "SG9tZU5ldA=="}}
     with _page(setup, "/#setup/wifi", locale, allow=("409",)) as pg:  # the not_fresh answer at the end
         msg = pg.locator("#restore-msg")
-        expect(pg.locator('label[for="restore-file"]')).to_have_text(tr("Restore from backup file", lang))
+        btn = pg.get_by_role("button", name=tr("Restore from backup file", lang), exact=True)
+        expect(btn).to_have_id("restore-btn")
+        with pg.expect_file_chooser() as fc:  # a real button: the keyboard reaches it and opens the picker
+            btn.focus()
+            pg.keyboard.press("Enter")
+        fc.value.set_files(
+            files=[
+                {"name": "oc-hub.json", "mimeType": "application/json", "buffer": b'{"format": "oc-hub/1"}'}
+            ]
+        )
+        expect(msg).to_have_text(tr("Not a settings backup (oc-backup-….json)", lang))
         _restore_file(pg, {"format": "oc-hub/1"}, name="oc-hub.json")
         expect(msg).to_have_text(tr("Not a settings backup (oc-backup-….json)", lang))
         expect(msg).to_have_class("warn")
@@ -737,14 +748,18 @@ def test_the_wifi_step_restores_a_backup_file(setup, locale, lang):
                 "Restarting… then pair with the camper (one passkey: the bond cannot be copied) and set up LoRa again.",
                 lang,
             )
+            + " "
+            + tr("This hotspot closes: join {ssid} with this phone, then open:", lang, ssid="HomeNet")
+            + " http://calictl-esp.local"
         )
+        expect(msg.get_by_role("link")).to_have_attribute("href", "http://calictl-esp.local")
         expect(msg).to_have_class("note")
         setup.post_reply["/api/restore"] = (
             200,
             {"ok": True, "restored": ["wifi_ssid"], "bond": "restored", "reboot": True},
         )
         _restore_file(pg, backup)  # the same satellite: the camper pairing came back
-        expect(msg).to_have_text(
+        expect(msg).to_contain_text(
             tr("Restarting… The camper pairing was kept (the same satellite); set up LoRa again.", lang)
         )
         setup.post_reply["/api/restore"] = (409, {"ok": False, "error": "not_fresh"})

@@ -791,6 +791,7 @@ window.STRINGS_DE = {
   "Couldn't make the backup": "Sicherung konnte nicht erstellt werden",
   "Replacing a satellite? Restore the backup file of the old one instead: WiFi and every setting come with it.": "Ersetzt du einen Satelliten? Stelle stattdessen die Sicherung des alten wieder her: WLAN und alle Einstellungen sind darin.",
   "Restore from backup file": "Aus Sicherung wiederherstellen",
+  "This hotspot closes: join {ssid} with this phone, then open:": "Dieser Hotspot schließt: Verbinde dieses Handy mit {ssid} und öffne dann:",
   "Not a settings backup (oc-backup-….json)": "Keine Sicherung der Einstellungen (oc-backup-….json)",
   "Restarting… then pair with the camper (one passkey: the bond cannot be copied) and set up LoRa again.": "Startet neu… Kopple dann mit dem Camper (ein Passkey: die Kopplung lässt sich nicht kopieren) und richte LoRa neu ein.",
   "This satellite is set up already: a backup restores only onto a new one.": "Dieser Satellit ist schon eingerichtet: eine Sicherung lässt sich nur auf einen neuen wiederherstellen.",

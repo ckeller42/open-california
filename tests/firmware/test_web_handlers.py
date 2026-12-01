@@ -4409,6 +4409,12 @@ def test_restore_with_one_bad_key_writes_nothing(web_cli, body):
     ],
 )
 def test_restore_malformed_is_bad_json(web_cli, body):
+    """A body that is not the backup's JSON shape answers 400 bad_json and writes nothing.
+
+    .. test:: POST /api/restore with a malformed body answers 400 bad_json and writes nothing
+       :id: T_FW_RESTORE_BAD_JSON
+       :links: R_FW_SETTINGS_BACKUP
+    """
     rs, other = script(web_cli, *_HOTSPOT, ("POST", "/api/restore", body), "kv wifi_ssid")
     assert (rs[0].status, rs[0].json()) == (
         400,
@@ -4418,7 +4424,12 @@ def test_restore_malformed_is_bad_json(web_cli, body):
 
 def test_restore_store_failure_is_500_and_stays_retryable(web_cli):
     """A store failure answers 500; the board stays fresh (the setup is marked pending before the first
-    write), so the same file restores on the next try."""
+    write), so the same file restores on the next try.
+
+    .. test:: POST /api/restore with a failed write answers 500 store, and the same file restores on the next try
+       :id: T_FW_RESTORE_STORE_RETRY
+       :links: R_FW_SETTINGS_BACKUP
+    """
     rs, other = script(
         web_cli,
         *_HOTSPOT,
@@ -4432,6 +4443,79 @@ def test_restore_store_failure_is_500_and_stays_retryable(web_cli):
         (500, "store"),
         (200, None),
     ] and "KV van" in other
+
+
+def test_restore_write_failure_after_wifi_ssid_stays_retryable(web_cli):
+    """A write fails after wifi_ssid is stored (kvfailafter 2: setup_qr and wifi_ssid succeed, wifi_psk
+    fails): 500 store, the setup stays pending, so the board is still fresh and the same file restores.
+
+    .. test:: POST /api/restore that fails after wifi_ssid is stored stays pending and restores on the next try
+       :id: T_FW_RESTORE_PARTIAL_RETRY
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        "kvfailafter 2",
+        ("POST", "/api/restore", _wifi_backup()),
+        "kv wifi_ssid",
+        "kv wifi_psk",
+        ("GET", "/api/state"),
+        "kvfailafter -1",
+        ("POST", "/api/restore", _wifi_backup()),
+        "kv wifi_psk",
+        ("GET", "/api/state"),
+    )
+    assert [r.status for r in rs] == [500, 200, 200, 200]
+    assert rs[0].json() == {"ok": False, "error": "store"}
+    kv = [x for x in other if x.startswith("KV ")]
+    assert kv == ["KV van", "KV <missing>", "KV secret123"]  # half written, then complete
+    assert pending(rs[1]) is True and pending(rs[3]) is False
+
+
+def test_restore_restarts_only_after_the_answer_is_sent(web_cli):
+    """A slow client (1 byte per poll: the answer takes about 2 s) gets the whole answer before the restart;
+    the restart comes about 1 s after the last byte, not 1 s after the handler ran.
+
+    .. test:: POST /api/restore restarts the board only after its answer is fully sent
+       :id: T_FW_RESTORE_RESTART_AFTER_SEND
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        "sendmax 1",
+        ("POST", "/api/restore", _wifi_backup()),
+        "kv wifi_ssid",
+        "sendmax -1",
+        "now 100000000",
+        ("GET", "/api/state"),
+    )
+    assert (rs[0].status, rs[0].json()["ok"]) == (200, True)
+    restart = "LOG web: restart (none on this build)"
+    assert other.index("KV van") < other.index(restart)
+    assert other.count(restart) == 1
+
+
+def test_restore_of_an_open_network_drops_an_earlier_psk(web_cli):
+    """A backup of an open network has wifi_ssid and no wifi_psk. A password typed earlier in the same
+    wizard would stay and break the join, so the restore erases wifi_psk.
+
+    .. test:: POST /api/restore with wifi_ssid and no wifi_psk erases a stored wifi_psk
+       :id: T_FW_RESTORE_OPEN_WIFI
+       :links: R_FW_SETTINGS_BACKUP
+    """
+    body = json.dumps({"format": "oc-backup/1", "kv": {"wifi_ssid": base64.b64encode(b"open-van").decode()}})
+    rs, other = script(
+        web_cli,
+        *_HOTSPOT,
+        ("POST", "/api/wifi", '{"ssid":"typed","psk":"typed-psk-1"}'),
+        ("POST", "/api/restore", body),
+        "kv wifi_ssid",
+        "kv wifi_psk",
+    )
+    assert [r.status for r in rs] == [200, 200]
+    assert [x for x in other if x.startswith("KV ")] == ["KV open-van", "KV <missing>"]
 
 
 # ---- /api/hub_app: the remote app's file (the van's hub QR text) ------------------------------------------

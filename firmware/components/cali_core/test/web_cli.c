@@ -49,6 +49,7 @@
  *   now <ms>         cali_uptime_ms()
  *   kv <key>         print "KV <value>" or "KV <missing>"; "kvx <key>" the same in hex ("KVX <hex>")
  *   kvfail 0|1       cali_kv_set fails
+ *   kvfailafter <n>  the next <n> cali_kv_set calls succeed, every later one fails (-1: off)
  *   kvhex <key> <hex>   store <hex> bytes under <key> (e.g. a stale auto-camper debt)
  *   acinit           cali_ac_init (the toggle + debt from the kv store, as at boot)
  *   thinit           cali_thermo_run_init (the thermostat switch + settings from the kv store, as at boot)
@@ -260,9 +261,11 @@ static const cali_transport_t fake_t = {.has_bond = f_has_bond, .identity = f_id
 /* ---- the fake platform ---- */
 #define KV_N 64   /* a whole settings backup (24 keys) + the board's own keys */
 static struct { char key[CALI_KV_KEY_MAX + 1]; char val[1024]; size_t len; int used; } s_kv[KV_N];   /* val: the sens_list blob */
-static int s_kvfail;
+static int s_kvfail, s_kvok_left = -1;
 
 int cali_kv_set(const char *key, const void *buf, size_t len) {
+    if (s_kvok_left == 0) return -1;
+    if (s_kvok_left > 0) s_kvok_left--;
     if (s_kvfail || strlen(key) > CALI_KV_KEY_MAX || len > sizeof s_kv[0].val) return -1;
     size_t i, free_i = KV_N;
     for (i = 0; i < KV_N; i++) {
@@ -559,6 +562,7 @@ int main(void) {
         else if (strcmp(w, "viewerends") == 0) s_viewer_ends = (int)v;
         else if (strcmp(w, "waterheld") == 0) s_water_held = (int)v;
         else if (strcmp(w, "kvfail") == 0) s_kvfail = (int)v;
+        else if (strcmp(w, "kvfailafter") == 0) s_kvok_left = (int)v;
         else if (strcmp(w, "ctlbusy") == 0) s_ctl_busy = (int)v;
         else if (strcmp(w, "acinit") == 0) cali_ac_init();
         else if (strcmp(w, "thinit") == 0) cali_thermo_run_init();

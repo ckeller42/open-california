@@ -1906,7 +1906,7 @@ static int backup_value_ok(const backup_key_t *k, const uint8_t *b, size_t n) {
 
 static uint8_t s_bk_raw[BACKUP_VAL_MAX];
 static char s_bk_b64[BACKUP_B64_MAX + 1];
-static uint64_t s_restart_at;   /* uptime ms of the restart after a restore; 0 none */
+static uint64_t s_restart_at;   /* uptime ms of the restart after a restore (moved on while it sends); 0 none */
 
 /* Restart the chip. Weak: the ESP app overrides it; the host build and the tests only log. */
 __attribute__((weak)) void cali_restart(void) { cali_log("web: restart (none on this build)"); }
@@ -2118,7 +2118,9 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
     if (pass < 2) return;
     /* the WiFi of the backup joined on the old board: trusted (CALI_WIFI_KEY_OK), so a join that fails at the
      * bench retries instead of dropping it; then the setup is done, as POST /api/setup does */
-    if (r.store || ((r.seen & 1) && cali_kv_set(CALI_WIFI_KEY_OK, "1", 1) != 0) || cali_setup_pending_set(0) != 0) {
+    /* a backup of an open network has no wifi_psk: drop one typed earlier in this wizard, or the join fails */
+    if (r.store || ((r.seen & 3) == 1 && cali_kv_erase(CALI_WIFI_KEY_PSK) != 0) ||
+        ((r.seen & 1) && cali_kv_set(CALI_WIFI_KEY_OK, "1", 1) != 0) || cali_setup_pending_set(0) != 0) {
         cali_log("backup: restore not fully stored");
         SET_CONST(resp, 500, ERR_STORE);
         return;
@@ -2147,7 +2149,7 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
     cali_json_key(&j, "reboot");
     cali_json_bool(&j, 1);
     cali_log("backup: settings restored, restarting");
-    s_restart_at = cali_uptime_ms() + 1000;   /* after the answer went out (cali_web_poll) */
+    s_restart_at = cali_uptime_ms() + 1000;   /* 1 s after the answer is fully sent (cali_web_poll) */
     finish_json(&j, resp);
 }
 
@@ -2366,7 +2368,9 @@ int cali_web_init(const cali_net_t *net, const cali_transport_t *t, uint16_t por
 
 void cali_web_poll(uint64_t now_ms) {
     cali_http_poll(now_ms);
-    if (s_restart_at && now_ms >= s_restart_at) {
+    if (s_restart_at && cali_http_busy()) {   /* still sending (a slow client): 1 s after its last byte */
+        s_restart_at = now_ms + 1000;
+    } else if (s_restart_at && now_ms >= s_restart_at) {
         s_restart_at = 0;
         cali_restart();
     }
