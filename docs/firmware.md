@@ -1846,8 +1846,11 @@ shape does not change (records, then the trailer). With no card and no flash log
   that `seq`. Example: the flash log holds `seq` 1 to 10, then a card comes: the card's next record
   is 11.
 - **Across a reboot** — the firmware keeps a `seq` mark in NVS (kv key `sdlog_seq`, 4 bytes LE):
-  the first `seq` of the segment that the active store writes. It saves the mark when a store opens
-  and when a segment rolls, so one NVS write for each 1 MB of log, never one for each record. At the
+  the first `seq` of the segment that the active store writes. It saves the mark once the segment
+  holds a record, at the next `fsync` (or close) after a store opens or a segment rolls: one NVS
+  write for each 1 MB of log, never one for each record. A boot that writes no record (a reboot
+  loop, a power loss in the first 10 s) leaves the mark as it was, so the next boot opens at the
+  same `seq` again: no jump for each such boot. At the
   first open of a boot, a store whose next `seq` is above the mark is the store that wrote it, and
   it resumes exactly. A store at or below the mark is another store (the card was pulled, or a new
   card is in): it starts at the mark plus 65536 (`CALI_SDLOG_SEQ_RESERVE`, two segments of the
@@ -1859,12 +1862,14 @@ segment of the active store (in the first example 1 to 10, when you read the car
 so it also counts the seqs of a jump in front of that segment. A jump inside a segment (the card
 goes and comes back) is not in `lost`.
 
-Limits: a factory reset erases NVS and with it the mark; the next store then resumes from its own
-segments, as before this rule. A failed mark write is logged (`sdlog: seq mark not saved`); at a
-roll the reserve covers it, at a store open it does not. A boot that opens a store and writes no
-record leaves the store at the mark, so the next boot also jumps. `seq` stops at
-`CALI_SDLOG_SEQ_MAX` (2^31 - 1, decades of records): the log then skips each record and never
-wraps to 0. A mark, a record or a segment name above that limit is corrupt and is ignored. A firmware update to this rule does not move a cursor that is
+Limits: NVS is erased when `nvs_flash_init()` finds no free page or a new NVS version
+(`app_main.c`, `nvs_flash_erase()`), and with it the mark; the next store then resumes from its own
+segments, as before this rule. A failed mark write is logged (`sdlog: seq mark not saved`) and
+tried again at each `fsync`; while it fails after a store change, a reboot onto the earlier store
+can resume below the new store's records. `seq` stops at `CALI_SDLOG_SEQ_MAX` (2^31 - 1, decades
+of records): a write at the limit fails and a store does not open (`sdlog: seq exhausted`, the
+store's state `error`); `seq` never wraps to 0 and no segment is named above the limit. A mark, a
+record or a segment name above the limit is corrupt and is ignored. A firmware update to this rule does not move a cursor that is
 already above the active store's `seq`: delete the cursor file (`~/.cache/calictl/esp_cursor.json`)
 once. The next run ingests the whole log again and writes identical points for the records it had.
 

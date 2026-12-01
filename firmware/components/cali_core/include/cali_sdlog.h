@@ -65,7 +65,8 @@
  * The files are named `first seq`.jsonl in the log directory. A new segment starts once the next
  * line would pass CALI_SDLOG_SEGMENT_BYTES. cali_sdlog_open() resumes `seq` from the last complete
  * line of the newest segment (a line cut by a power loss is truncated away first), so there is no
- * per-record NVS write: only the seq mark (CALI_SDLOG_SEQ_KEY), once per open and segment roll.
+ * per-record NVS write: only the seq mark (CALI_SDLOG_SEQ_KEY), once per segment, with its first
+ * record.
  *
  * Two sides run on two tasks:
  * - The owner task calls cali_sdlog_init(), cali_sdlog_io() (the session hook of cali_session.h; it
@@ -98,13 +99,14 @@ extern "C" {
 /** @brief The segment size in bytes: a new segment starts at 1 MB. */
 #define CALI_SDLOG_SEGMENT_BYTES (1024L * 1024L)
 /** @brief The kv key of the seq mark: 4 bytes little-endian, the first seq of the segment the active
- * store writes, saved at each cali_sdlog_open() and segment roll (NVS on the ESP). */
+ * store writes, saved at the first sync (or close) after an open or a segment roll that wrote a
+ * record (NVS on the ESP); a boot without a record leaves it as it was. */
 #define CALI_SDLOG_SEQ_KEY "sdlog_seq"
 /** @brief The highest seq the log writes or accepts: 2^31 - 1, decades of records. A record or a seq
- * mark above it is corrupt and ignored; at it the log skips every further record (never wraps). */
+ * mark above it is corrupt and ignored; at it a write fails and a store does not open (never wraps). */
 #define CALI_SDLOG_SEQ_MAX 0x7fffffffu
 /** @brief The seqs a store may hold above the mark: two segments of the shortest line (more than 32 B;
- * one segment, plus one more for a mark write that was lost at a roll). */
+ * one segment, plus one more for the records before a rolled segment's mark is saved). */
 #define CALI_SDLOG_SEQ_RESERVE ((uint32_t)(2L * CALI_SDLOG_SEGMENT_BYTES / 32L))
 /** @brief The interval of the full snapshot while the link is up: 5 min. */
 #define CALI_SDLOG_SNAP_MS (5u * 60u * 1000u)
@@ -215,7 +217,7 @@ int cali_sdlog_format(char *buf, size_t cap, uint32_t seq, uint32_t boot, const 
  * The seq never goes below the next seq of the store open before (the same boot): a store that
  * starts empty, or behind, takes up the count, and an empty directory's segment is named for it.
  * At the first open of a boot, a store at or below the NVS seq mark (another store wrote it) starts
- * at the mark plus CALI_SDLOG_SEQ_RESERVE. Every successful open saves the mark.
+ * at the mark plus CALI_SDLOG_SEQ_RESERVE, at most CALI_SDLOG_SEQ_MAX + 1 (exhausted: -1, no segment).
  * @param dir The log directory.
  * @return 0 ok, -1 failed.
  */
