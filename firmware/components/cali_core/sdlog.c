@@ -152,6 +152,7 @@ static uint32_t s_next = 1;   /* the seq the next record gets; survives close: t
 static uint32_t s_seg_first;  /* the open segment's name */
 static long s_seg_bytes;
 static uint32_t s_written;    /* the last seq written (buffered); published as last_seq once synced */
+static int s_mark_read;       /* the NVS seq mark was applied: the first open of this boot */
 static char s_iobuf[4096];    /* stdio buffer: whole sectors to the card, not 128 B pieces */
 
 static const char *fn_of(uint16_t c) {
@@ -316,6 +317,21 @@ static long recover(uint32_t first) {
     return good;
 }
 
+/* The seq mark (CALI_SDLOG_SEQ_KEY): the first seq of the segment the active store writes, saved at
+ * each open and roll. Every seq above it is in that store, at most one segment of records. */
+static uint32_t mark_get(void) {
+    uint8_t b[4];
+    size_t n = sizeof b;
+    if (cali_kv_get(CALI_SDLOG_SEQ_KEY, b, &n) != CALI_KV_OK || n != sizeof b) return 0;
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static void mark_set(uint32_t seq) {
+    uint8_t b[4];
+    for (int i = 0; i < 4; i++) b[i] = (uint8_t)(seq >> (8 * i));
+    if (cali_kv_set(CALI_SDLOG_SEQ_KEY, b, sizeof b) != 0) cali_log("sdlog: seq mark not saved");
+}
+
 int cali_sdlog_open(const char *dir) {
     uint32_t seq_floor = s_next;   /* the store may change (card <-> flash): seq never goes back in a boot */
     cali_sdlog_close();
@@ -328,6 +344,13 @@ int cali_sdlog_open(const char *dir) {
     } else {
         s_next = 1;
     }
+    if (!s_mark_read) {   /* the first open of a boot: the RAM floor is gone, the NVS mark is not */
+        uint32_t mark = mark_get();
+        s_mark_read = 1;
+        /* at or below the mark: another store (or a new card) — the store that wrote the mark may hold up
+         * to CALI_SDLOG_SEQ_RESERVE seqs above it; above the mark: this is that store, its seq is exact */
+        if (mark && s_next <= mark) s_next = mark + CALI_SDLOG_SEQ_RESERVE;
+    }
     if (s_next < seq_floor) s_next = seq_floor;   /* before open_seg: a failed open keeps the floor too */
     if (kept == 0 || kept >= CALI_SDLOG_SEGMENT_BYTES) {   /* empty or full: a segment named for its first record */
         newest = s_next;
@@ -336,6 +359,7 @@ int cali_sdlog_open(const char *dir) {
     if (open_seg(newest, kept) != 0) return -1;
     s_written = s_next - 1;
     __atomic_store_n(&s_last_seq, s_written, __ATOMIC_RELAXED);
+    mark_set(s_next);
     cali_log("sdlog: %s/%lu.jsonl, next seq %lu", s_dir, (unsigned long)newest, (unsigned long)s_next);
     return 0;
 }
@@ -350,6 +374,7 @@ int cali_sdlog_write(const cali_sdlog_rec_t *r) {
         int bad = fclose(s_f) != 0;
         s_f = NULL;
         if (bad || open_seg(s_next, 0) != 0) return -1;
+        mark_set(s_next);   /* one NVS write per 1 MB segment */
         rolled = 1;
     }
     if (fwrite(line, 1, (size_t)n, s_f) != (size_t)n) return -1;

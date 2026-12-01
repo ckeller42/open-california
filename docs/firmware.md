@@ -1610,7 +1610,7 @@ buspi can later fill the gaps of its own history (`calictl esp-ingest`, `R_ESP_I
 - **Files** — `/sdcard/log/<first seq>.jsonl`, a new segment once the next line would pass 1 MB
   (~1 segment a day). At mount, `seq` resumes from the newest segment's last complete line; a line
   cut by a power loss is truncated away first (`LOG sdlog: … ends in a cut record`), so `seq` has no
-  gap and every line parses. No per-record NVS writes. Above 90 % used, the oldest segment is deleted
+  gap and every line parses. No per-record NVS writes (one `seq` mark for each segment, [Flash log](#flash-log-r_fw_flash_log)). Above 90 % used, the oldest segment is deleted
   (never the open one). Needs FAT long file names (`CONFIG_FATFS_LFN_HEAP`, the IDF default).
 - **Writer** — the owner task stamps each record (`cali_sdlog_io`, the session's
   `cali_session_on_io` hook; `cali_sdlog_tick` for the snapshot) and queues it (64 records in PSRAM,
@@ -1838,18 +1838,31 @@ flash log in its **Storage** row, EN + DE.
 shape does not change (records, then the trailer). With no card and no flash log, it answers 503
 `no_card`.
 
-**`seq` across a store change.** When the active store changes in a boot (a card goes or comes),
-the new store opens with `seq` above every `seq` written before in this boot, so `since=` paging
-never goes back within this boot. An empty store names its first segment for that `seq`. Example: the flash log holds
-`seq` 1 to 10, then a card comes: the card's next record is at least 11. The trailer's `lost` counts the seqs before the
-oldest segment of the active store (here 1 to 10, when you read the card from `since=0`). A gap
-inside a segment (the card goes and comes back in one boot) is not in `lost`: it shows only as a
-jump in `seq`.
+**`seq` across a store change.** `seq` never goes back, also not across a reboot, so the single
+`since=` cursor of `esp-ingest` never skips a record. Two rules do this:
 
-The `seq` floor holds within one boot only. After a reboot, each store resumes from its own newest
-segment. A store can then start below the `seq` values of the other store. `esp-ingest` has one
-`seq` cursor, so it skips these records until the `seq` passes the cursor. This was also the case
-before with a new card.
+- **In a boot** — when the active store changes (a card goes or comes), the new store opens with
+  `seq` above every `seq` written before in this boot. An empty store names its first segment for
+  that `seq`. Example: the flash log holds `seq` 1 to 10, then a card comes: the card's next record
+  is 11.
+- **Across a reboot** — the firmware keeps a `seq` mark in NVS (kv key `sdlog_seq`, 4 bytes LE):
+  the first `seq` of the segment that the active store writes. It saves the mark when a store opens
+  and when a segment rolls, so one NVS write for each 1 MB of log, never one for each record. At the
+  first open of a boot, a store whose next `seq` is above the mark is the store that wrote it, and
+  it resumes exactly. A store at or below the mark is another store (the card was pulled, or a new
+  card is in): it starts at the mark plus 65536 (`CALI_SDLOG_SEQ_RESERVE`, two segments of the
+  shortest line), above every `seq` that the other store can hold. Example: the card logs to `seq`
+  9000 and is pulled; after the reboot the flash log, which ended at 300, starts above 9000.
+
+A store change leaves a jump in `seq`. The trailer's `lost` counts the seqs before the oldest
+segment of the active store (in the first example 1 to 10, when you read the card from `since=0`),
+so it also counts the seqs of a jump in front of that segment. A jump inside a segment (the card
+goes and comes back) is not in `lost`.
+
+Limits: a factory reset erases NVS and with it the mark; the next store then resumes from its own
+segments, as before this rule. A firmware update to this rule does not move a cursor that is
+already above the active store's `seq`: delete the cursor file (`~/.cache/calictl/esp_cursor.json`)
+once. The next run ingests the whole log again and writes identical points for the records it had.
 
 **How to get it.** The partition table is not part of an app image, so an OTA cannot change it.
 Flash each satellite that is to have the flash log once over USB with `tools/esplab/flash_ci.sh`
@@ -3878,7 +3891,10 @@ collected here. `firmware/README.md` has the human-readable version of the same 
   reboot.
 - **`R_FW_FLASH_LOG`** — verified by `T_FW_FLASH_LOG` (`tests/firmware/test_sdlog.py`: `seq` never goes
   back when the active store changes, records are queued with only the flash log `ok`, `device.flog`'s
-  shape, `/api/log` serves with only the flash log `ok` and refuses with neither store) and
+  shape, `/api/log` serves with only the flash log `ok` and refuses with neither store),
+  `T_FW_LOG_SEQ_REBOOT` (the same file: `seq` never goes back across reboots with a store change —
+  the NVS `seq` mark — and the esp-ingest paging loop reaches every record; a reboot on the same
+  store keeps `seq` without a gap) and
   `T_FW_FLASH_LOG_PARTITION` (`tests/firmware/test_partitions.py`: the `log` partition ends at
   16 MB, nothing overlaps, the field partitions do not move). The LittleFS mount, the format, the store switch in the SD task and a
   power cut on LittleFS, the `none` state with an old partition table and the prune on `/flog` run only on the board; a board run is not yet in the ledger.

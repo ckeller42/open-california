@@ -465,6 +465,66 @@ def test_seq_never_goes_back_when_the_store_changes(cli, dirs):
     assert [r["seq"] for r in records(b)] == [11]
 
 
+def page_fetch(cli, kv, log):
+    """``esp_ingest``'s ``fetch(since, max)`` over the C pager (cali_sdlog_page) on ``log``."""
+
+    def fetch(since, max_):
+        out = run(cli, kv, "page %d %d 65536 9 %s" % (since, max_, log))
+        lines = [json.loads(ln) for ln in out[1 : out.index("END")]]
+        return lines[:-1], lines[-1]
+
+    return fetch
+
+
+def pull(fetch, since):
+    """Page like esp-ingest does: every record after ``since`` until ``more`` is false."""
+    got = []
+    while True:
+        recs, tr = fetch(since, 7)
+        got += [r["seq"] for r in recs]
+        since = tr["next"]
+        if not tr["more"]:
+            return got, since
+
+
+def test_seq_never_goes_back_across_a_reboot_with_a_store_change(cli, dirs):
+    """The card logs, the satellite reboots onto the flash log, logs past the card's seq before buspi
+    is back, reboots again and the card returns. Each ``run`` is one boot (the kv dir = NVS survives).
+    esp-ingest's single cursor still reaches every record of every store.
+
+    .. test:: seq stays monotonic across reboots with a store change (NVS seq mark)
+       :id: T_FW_LOG_SEQ_REBOOT
+       :links: R_FW_FLASH_LOG, R_FW_SD_LOG, R_FW_LOG_API
+    """
+    kv, card = dirs
+    flog = card.parent / "flog"
+    run(cli, kv, "boot", "open %s" % card, "fill 50", "close")
+    got, cursor = pull(page_fetch(cli, kv, card), 0)
+    assert got == list(range(1, 51)) and cursor == 50
+    # reboot without the card: the flash log must start above the card's seq
+    run(cli, kv, "boot", "open %s" % flog, "fill 80", "close")  # passes 50 before the next ingest
+    flog_seqs = [r["seq"] for r in records(flog)]
+    assert flog_seqs[0] > 50
+    got, cursor = pull(page_fetch(cli, kv, flog), cursor)
+    assert got == flog_seqs and cursor == flog_seqs[-1]
+    # two more reboots, the second with the card back: still above everything written before
+    run(cli, kv, "boot", "open %s" % flog, "fill 3", "close")
+    run(cli, kv, "boot", "open %s" % card, "fill 4", "close")
+    card_new = [r["seq"] for r in records(card)][50:]
+    assert len(card_new) == 4 and card_new[0] > [r["seq"] for r in records(flog)][-1]
+    got, _ = pull(page_fetch(cli, kv, card), [r["seq"] for r in records(flog)][-1])
+    assert got == card_new
+
+
+def test_a_reboot_on_the_same_store_keeps_seq_without_a_gap(cli, dirs):
+    """The NVS mark lifts seq only for a store that is behind it: a plain reboot resumes exactly."""
+    kv, log = dirs
+    run(cli, kv, "boot", "open %s" % log, "fill 10", "close")
+    assert "OPEN 0 NEXT 11" in run(cli, kv, "boot", "open %s" % log, "fill 9000", "close")
+    assert "OPEN 0 NEXT 9011" in run(cli, kv, "boot", "open %s" % log)
+    assert [r["seq"] for r in records(log)] == list(range(1, 9011))
+
+
 def test_flash_store_ok_queues_records_without_a_card(cli, dirs):
     kv, log = dirs
     notify = "io %d 1602 %s" % (NOTIFY, ENERGY)
