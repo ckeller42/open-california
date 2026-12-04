@@ -28,6 +28,7 @@ CACHE = Path(tempfile.mkdtemp()) / "pairing.json"
 os.environ["CALICTL_PAIRING_CACHE"] = str(CACHE)
 
 from bumble.controller import Controller  # noqa: E402
+from bumble.hci import LeFeatureMask  # noqa: E402
 from bumble.link import LocalLink  # noqa: E402
 from bumble.transport import open_transport  # noqa: E402
 
@@ -90,7 +91,14 @@ async def main():
     before = set(os.listdir("/sys/class/bluetooth"))
     link = LocalLink()
     async with await open_transport("vhci") as hci:
-        Controller("bluez-side", host_source=hci.source, host_sink=hci.sink, link=link)
+        bluez_side = Controller("bluez-side", host_source=hci.source, host_sink=hci.sink, link=link)
+        # Bumble's Controller announces LL Privacy + Extended Advertising but only ever sends the
+        # legacy LE Connection Complete. With either feature the kernel waits for the ENHANCED one
+        # (use_enhanced_conn_complete) and holds its hci_cmd_sync queue until conn_timeout (20 s).
+        # Kernel 6.8 (ubuntu-24.04) sent LE Read Remote Features directly; 7.0 (ubuntu-26.04) runs it on
+        # that queue and L2CAP waits for it, so every connect stalls 20 s and bleak times out.
+        # Without the two features the kernel waits for the legacy event, which Bumble sends.
+        bluez_side.le_features &= ~(LeFeatureMask.LL_PRIVACY | LeFeatureMask.LE_EXTENDED_ADVERTISING)
         uc = Controller("unit", link=link)
         unit = build_unit(uc, uc)
         await unit.start()
