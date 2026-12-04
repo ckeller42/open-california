@@ -216,6 +216,8 @@ traceability is generated from the source, not maintained separately.
 .. autofunction:: tests.e2e.test_satellite.test_govee_readings_on_the_vehicle_screen_and_tile
 .. autofunction:: tests.e2e.test_satellite.test_a_low_sensor_battery_badges_the_vehicle_tile
 .. autofunction:: tests.e2e.test_satellite.test_sensors_card_shows_only_unknown_types
+.. autofunction:: tests.e2e.test_satellite.test_a_display_name_replaces_the_alias_everywhere_it_is_shown
+.. autofunction:: tests.e2e.test_thermostat_card.test_the_sheet_names_thermometers_by_their_display_name
 .. autofunction:: tests.e2e.test_satellite.test_diagnostics_screen_polls_the_diag_state_only_while_open
 .. autofunction:: tests.e2e.test_satellite.test_an_unchanged_state_costs_a_304
 .. autofunction:: tests.e2e.test_satellite.test_wizard_pairs_the_satellite

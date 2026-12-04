@@ -2049,6 +2049,30 @@ def test_two_govees_each_lead_their_rows_with_their_alias(stub, error_gated_page
         ]
 
 
+def test_a_display_name_replaces_the_alias_everywhere_it_is_shown(stub, error_gated_page):
+    """A sensor's display name (umlauts, spaces) leads its rows instead of its alias, also the one sensor
+    of its type on the default alias; the low-battery warning and the Sensors card use it too.
+
+    .. test:: The shared UI shows a sensor's display name instead of its alias
+       :id: T_SAT_UI_SENSOR_NAME
+       :links: R_FW_SHARED_UI, R_FW_SENSORS
+    """
+    g = dict(ux_gallery.EXT_SENSORS["govee"])
+    stub.fixtures["satellite"]["/api/state"]["ext"] = {
+        "govee": dict(g, name="Kühlschrank hinten", temp_c=4.5, humidity=70.0, battery=9),
+        "acme": {"type": "acme", "name": "Luft <b>Küche</b>", "co2": 800, "age_s": 6},
+    }
+    with error_gated_page(stub.base) as pg:
+        expect(_sensor_rows(pg).locator(".sname")).to_have_text("Luft <b>Küche</b>")  # text, never markup
+        expect(_sensor_rows(pg).locator(".sv")).to_have_text("co2 800")  # the name is no field
+        _open(pg, "Vehicle")
+        assert _around(_readouts(pg), "Vehicle clock", after=2) == [
+            ("Kühlschrank hinten Temperature", "4.5 °C · 🔋 9 %"),  # a low battery shows on the reading
+            ("Kühlschrank hinten Humidity", "70 %"),
+        ]
+        expect(pg.locator(".warn")).to_contain_text("Kühlschrank hinten 9 %")
+
+
 @pytest.mark.parametrize("pv, want", [(0, ["Normal", "Max"]), (1, ["Normal", "Max", "ECO"])])
 def test_energy_mode_offers_eco_only_with_solar_like_the_app(stub, error_gated_page, pv, want):
     """The app offers ECO only when the unit reports a solar panel (1602 PvInstalled = 1); the

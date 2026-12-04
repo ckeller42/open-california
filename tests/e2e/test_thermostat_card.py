@@ -713,3 +713,23 @@ def test_stopping_shows_the_held_stop_and_a_tap_asks_for_auto(stub, error_gated_
         assert len(seen) == 1
     finally:
         cm.__exit__(None, None, None)
+
+
+def test_the_sheet_names_thermometers_by_their_display_name(stub, error_gated_page):
+    """A thermometer with a display name shows it in the sheet; the POST still carries the alias.
+
+    .. test:: The thermostat's thermometer sheet shows a sensor's display name, posts its alias
+       :id: T_UI_THERMO_SENSOR_NAME
+       :links: R_FW_SENSORS
+    """
+    _enable(stub, blocked="NO_REFERENCE")
+    stub.fixtures["satellite"]["/api/thermostat"]["ref"] = None
+    stub.fixtures["satellite"]["/api/state"]["ext"]["bed"]["name"] = "Bett hinten"
+    cm, pg = _open(stub, error_gated_page)
+    try:
+        _card(pg).get_by_role("button", name="Choose a thermometer first").click()
+        group = pg.get_by_role("radiogroup", name="Regulate on")
+        group.get_by_role("radio", name="Bett hinten").check()
+        assert _posted(stub, pg)[-1]["ref"] == "bed"
+    finally:
+        cm.__exit__(None, None, None)

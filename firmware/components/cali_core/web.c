@@ -1835,7 +1835,7 @@ static void api_hub_app(const cali_http_req_t *req, cali_http_resp_t *resp) {
  * writes anything, then restarts. Never over the hub: POST writes there are 403 local_only (ruling R21). ---- */
 
 #define BACKUP_FORMAT "oc-backup/1"
-#define BACKUP_VAL_MAX 768   /* the largest value (sens_list, 657 B) fits */
+#define BACKUP_VAL_MAX 768   /* the largest value (sens_list, 657 B; sens_names 400 B) fits */
 #define BACKUP_B64_MAX (BACKUP_VAL_MAX / 3 * 4)
 
 typedef struct {
@@ -1856,6 +1856,7 @@ static const backup_key_t BACKUP_KEYS[] = {
     {CALI_HUB_KEY_KEY, 16, 16, 0, 0, NULL},
     {CALI_LORA_CMD_CTR_KEY, 2, 2, 0, 0xffff, NULL},
     {"sens_list", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_restore_ok},
+    {"sens_names", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_names_ok},
     {CALI_THERMO_CFG_KEY, 1, BACKUP_VAL_MAX, 0, 0, cali_thermo_blob_ok},
     FLAG(CALI_THERMO_ON_KEY),
     FLAG(CALI_PW_ON_KEY),
@@ -2199,29 +2200,31 @@ static void api_restore(const cali_http_req_t *req, cali_http_resp_t *resp) {
 
 /* ---- GET|POST /api/sensors: the Satellite settings Sensors box (R_FW_SENSORS), every mode, 404 while the flag is off ---- */
 
-enum { S_ADD = 1, S_REMOVE = 2, S_ID = 4, S_ALIAS = 8, S_KEY = 16 };
+enum { S_ADD = 1, S_REMOVE = 2, S_ID = 4, S_ALIAS = 8, S_KEY = 16, S_NAME = 32 };
 
 typedef struct {
     unsigned id;
-    char alias[17], key[33];
-    size_t alias_len, key_len;   /* the whole decoded lengths */
+    char alias[17], key[33], name[CALI_SENS_NAME_MAX + 1];
+    size_t alias_len, key_len, name_len;   /* the whole decoded lengths */
 } sens_req_t;
 
 static int sensors_field(cursor_t *c, int i, void *ctx) {
     sens_req_t *r = ctx;
     return (1 << i) == S_ALIAS ? parse_str(c, r->alias, sizeof r->alias, &r->alias_len)
            : (1 << i) == S_KEY ? parse_str(c, r->key, sizeof r->key, &r->key_len)
-                               : parse_uint(c, &r->id);
+           : (1 << i) == S_NAME ? parse_str(c, r->name, sizeof r->name, &r->name_len)
+                                : parse_uint(c, &r->id);
 }
 
-/* {"add":<id>,"alias"?,"key"?} | {"remove":<id>} | {"id":<id>,"alias":…}, any order, each key once:
- * the keys present (S_*), or -1 not that shape. */
+/* {"add":<id>,"alias"?,"key"?,"name"?} | {"remove":<id>} | {"id":<id>,"alias"?,"name"?} (one of the two at
+ * least), any order, each key once: the keys present (S_*), or -1 not that shape. */
 static int sensors_parse(const char *body, size_t body_len, sens_req_t *r) {
-    static const char *const NAMES[] = {"add", "remove", "id", "alias", "key"};
+    static const char *const NAMES[] = {"add", "remove", "id", "alias", "key", "name"};
     int seen = parse_body(body, body_len, NAMES, N_OF(NAMES), sensors_field, r);
     if (seen < 0) return -1;
-    if ((seen & S_ADD) ? (seen & (S_REMOVE | S_ID)) != 0 : seen != S_REMOVE && seen != (S_ID | S_ALIAS)) return -1;
-    return seen;
+    if (seen & S_ADD) return (seen & (S_REMOVE | S_ID)) ? -1 : seen;
+    if (seen == S_REMOVE) return seen;
+    return (seen & ~(S_ALIAS | S_NAME)) == S_ID && seen != S_ID ? seen : -1;
 }
 
 static void api_sensors(const cali_http_req_t *req, cali_http_resp_t *resp) {
@@ -2229,6 +2232,7 @@ static void api_sensors(const cali_http_req_t *req, cali_http_resp_t *resp) {
         "{\"ok\":false,\"error\":\"bad_alias\"}", "{\"ok\":false,\"error\":\"bad_key\"}",
         "{\"ok\":false,\"error\":\"key_mismatch\"}", "{\"ok\":false,\"error\":\"unknown_id\"}",
         "{\"ok\":false,\"error\":\"full\"}"};
+    static const char ERR_NAME[] = "{\"ok\":false,\"error\":\"bad_name\"}";
     sens_req_t r = {0};
     int keys, rc;
     if (!cali_exp_sensors()) {
@@ -2245,12 +2249,22 @@ static void api_sensors(const cali_http_req_t *req, cali_http_resp_t *resp) {
         if (keys < 0) rc = 1;   /* bad_json */
         else if ((keys & S_ALIAS) && r.alias_len > 16) rc = CALI_SENS_E_ALIAS;
         else if ((keys & S_KEY) && r.key_len > 32) rc = CALI_SENS_E_KEY;
-        else if (keys & S_ADD) rc = cali_sensors_add((uint16_t)r.id, keys & S_ALIAS ? r.alias : NULL, keys & S_KEY ? r.key : NULL, cali_uptime_ms());
+        /* checked before anything changes: a cut copy (name_len past the buffer) is refused, never stored */
+        else if ((keys & S_NAME) && (r.name_len > CALI_SENS_NAME_MAX || cali_sensors_name_ok(r.name) != 0)) rc = CALI_SENS_E_NAME;
+        else if (keys & S_ADD) rc = cali_sensors_add((uint16_t)r.id, keys & S_ALIAS ? r.alias : NULL, keys & S_KEY ? r.key : NULL,
+                                                     keys & S_NAME ? r.name : NULL, cali_uptime_ms());
         else if (keys & S_REMOVE) rc = cali_sensors_remove((uint16_t)r.id);
-        else rc = cali_sensors_rename((uint16_t)r.id, r.alias);
+        else {   /* the alias, then the name (checked above: only a failed write is left) */
+            rc = keys & S_ALIAS ? cali_sensors_rename((uint16_t)r.id, r.alias) : 0;
+            if (rc == 0 && (keys & S_NAME)) rc = cali_sensors_set_name((uint16_t)r.id, r.name);
+        }
         memset(r.key, 0, sizeof r.key);   /* no key copy left on the stack */
         if (rc == 1) {
             SET_CONST(resp, 400, ERR_BAD_JSON);
+            return;
+        }
+        if (rc == CALI_SENS_E_NAME) {
+            SET_CONST(resp, 400, ERR_NAME);
             return;
         }
         if (rc < 0 && -rc - 1 < (int)N_OF(ERRS)) {

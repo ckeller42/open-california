@@ -455,6 +455,7 @@ def esp_fixtures():
                 "id": 0x1001 + 2 * i,  # boot-local ids, never a MAC
                 "type": e["type"],
                 "alias": alias,
+                "name": "",
                 "last_seen_s": e["age_s"],
                 "value": {k: v for k, v in e.items() if k not in ("age_s", "type")},
                 "has_key": e["type"] != "govee",
@@ -892,7 +893,7 @@ class EspStub:
         :returns: ``(status, body)`` — 200 + the GET body, or 400 ``{"ok": false, "error": code}``.
         """
         s = self.fixtures[self.mode]["/api/sensors"]
-        cfg, seen, alias = s["configured"], s["seen"], body.get("alias")
+        cfg, seen, alias, name = s["configured"], s["seen"], body.get("alias"), body.get("name")
 
         def by_id(rows, key):
             return next((r for r in rows if r["id"] == body.get(key)), None)
@@ -903,6 +904,8 @@ class EspStub:
         bad = None
         if alias is not None and not re.fullmatch(r"[a-z0-9_-]{1,16}", alias):
             bad = "bad_alias"
+        elif name is not None and (len(name.encode()) > 24 or re.search(r"[\x00-\x1f\x7f-\x9f]", name)):
+            bad = "bad_name"
         elif "add" in body:
             r, key = by_id(seen, "add"), body.get("key")
             if r is None:
@@ -923,6 +926,7 @@ class EspStub:
                         "id": r["id"],
                         "type": r["type"],
                         "alias": alias or r["type"],
+                        "name": name or "",
                         "last_seen_s": None,
                         "value": None,
                         "has_key": key is not None,
@@ -948,10 +952,13 @@ class EspStub:
             c = by_id(cfg, "id")
             if c is None:
                 bad = "unknown_id"
-            elif alias is None or taken(alias, c):
+            elif alias is None and name is None:
+                bad = "bad_json"  # web.c: an id needs an alias or a name
+            elif alias is not None and taken(alias, c):
                 bad = "bad_alias"
             else:
-                c["alias"] = alias
+                c["alias"] = alias or c["alias"]
+                c["name"] = c.get("name", "") if name is None else name
         else:
             bad = "bad_json"
         return (400, {"ok": False, "error": bad}) if bad else (200, s)
