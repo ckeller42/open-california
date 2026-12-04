@@ -21,17 +21,27 @@ from .api_shape import DEVICE_KEYS, STATE_KEYS
 CONFIRM = {"confirm": True}
 
 
+def _this_boot(s, prefix, timeout):
+    """Wait for a line of this boot. On a loaded host (CI runs four QEMUs at once) the Ethernet lines can
+    come before the boot's STATE, so a line that an earlier expect passed over counts too."""
+    boot = max(i for i, line in enumerate(s.log) if line.startswith("ESP-ROM:"))
+    if not any(line.startswith(prefix) for line in s.log[boot:]):
+        s.expect(prefix, timeout=timeout)
+
+
 def _up(s):
-    """Boot to idle and wait for the Ethernet lease (it comes after the boot's STATE)."""
+    """Boot to idle and wait for the Ethernet lease."""
     s.expect("STATE", lambda v: v["state"] == "idle", timeout=90)
-    s.expect("LOG eth: up 10.0.2.", timeout=90)
+    _this_boot(s, "LOG eth: up 10.0.2.", timeout=90)
 
 
 def _station(s, first=True):
     """Station mode: ``first`` joins with console credentials; else the boot rejoins from NVS."""
     if first:
         s.send("wifi set qemu-eth example-psk-1")
-    s.expect("LOG wifi: online 10.0.2.", timeout=60)
+        s.expect("LOG wifi: online 10.0.2.", timeout=60)
+    else:
+        _this_boot(s, "LOG wifi: online 10.0.2.", timeout=60)
 
 
 def _get_json(s, path, timeout=60.0):
