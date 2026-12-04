@@ -22,6 +22,8 @@
 # ("atomic_mmu_lookup: code should not be reached", "Bad ram pointer", glibc heap corruption) or the
 # guest takes a false LoadStorePIFAddrError. test_repeated_otadata_reads_keep_the_emulator_alive. Stop with SIGTERM (or SIGINT). The Ethernet NIC (open_eth) is on QEMU's user network: the image's
 # DHCP lease is 10.0.2.x and the host is 10.0.2.2 (the OTA test's release server, CONFIG_CALI_QEMU_ETH).
+# CALI_QEMU_HTTP_PORT=<port> forwards 127.0.0.1:<port> on the host to the image's HTTP server (port 80,
+# hostfwd; test_qemu_web.py); unset, nothing is forwarded.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -47,11 +49,13 @@ from idf_py_actions.qemu_ext import QEMU_TARGETS
 open(sys.argv[1], "wb").write(QEMU_TARGETS["esp32s3"].default_efuse)
 PY
 fi
+nic="user,model=open_eth"
+[ -n "${CALI_QEMU_HTTP_PORT:-}" ] && nic="$nic,hostfwd=tcp:127.0.0.1:${CALI_QEMU_HTTP_PORT}-:80"
 
 exec qemu-system-xtensa -M esp32s3 -m 32M -accel tcg,thread=single \
     -drive "file=$flash,if=mtd,format=raw" \
     -drive "file=$efuse,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32s3.efuse,property=drive,value=efuse \
     -global driver=timer.esp32s3.timg,property=wdt_disable,value=true \
-    -nic user,model=open_eth \
+    -nic "$nic" \
     -display none -monitor none -serial stdio

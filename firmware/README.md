@@ -143,10 +143,19 @@ reuses `firmware/sdkconfig` of the release build, and a stale `sdkconfig` beats
   --always --tags --dirty` at configure time ("unknown" without git) -> `esp_app_desc_t.version` ->
   `/api/state` `device.fw`. The QEMU boot prints it (`app_init: App version: e281649-dirty`).
 - **No WiFi driver:** `CONFIG_CALI_WIFI=n` (the QEMU overlay; `main/Kconfig.projbuild`) compiles no
-  esp_wifi call (`esp_wifi_init`/`mdns_init` absent from the QEMU ELF), and a release image whose
-  `esp_wifi_init`/`esp_wifi_start` fails takes the same path: `LOG wifi: driver unavailable` once,
-  the WiFi SM stays `WIFI_UNPROVISIONED` (STATE has no `wifi` member, `wifi status` -> `LOG wifi: not
-  enabled`), nothing listens, no reboot.
+  esp_wifi call (`esp_wifi_init`/`mdns_init` absent from the QEMU ELF). A release image whose
+  `esp_wifi_init`/`esp_wifi_start` fails logs `LOG wifi: driver unavailable` once, the WiFi SM stays
+  `WIFI_UNPROVISIONED` (STATE has no `wifi` member, `wifi status` -> `LOG wifi: not enabled`), nothing
+  listens, no reboot. The QEMU image does not take that path: with `CONFIG_CALI_QEMU_ETH` its station
+  is QEMU's Ethernet (below).
+- **QEMU station (`CONFIG_CALI_QEMU_ETH`, probe build only):** `net_esp.c` implements `cali_net` on
+  QEMU's OpenCores Ethernet (open_eth, DHCP from QEMU's user network, 10.0.2.x): `sta_start` takes any
+  credentials and the DHCP lease is the join (`STA_GOT_IP`), `ap_start` brings up nothing and reports
+  the setup hotspot up, the sockets are the real lwIP ones. The real WiFi SM decides the mode from
+  these events: a fresh flash is in setup mode, `wifi set <ssid> <psk>` joins (`wifi_mode() ==
+  STATION`, every station-only handler opens), a reboot joins again from NVS, `wifi forget` goes back
+  to setup mode. No scan, mDNS or RSSI. The web server, the captive DNS, the OTA task and SNTP run on
+  it. `run_qemu.sh` forwards `127.0.0.1:$CALI_QEMU_HTTP_PORT` to port 80 when that variable is set.
 - **Partition table (ruling R18, then R_FW_OTA 2026-10-11):** `partitions.csv`
   (`CONFIG_PARTITION_TABLE_CUSTOM=y`): nvs (0x9000, 0x6000) + phy_init (0xf000, 0x1000), unchanged,
   then **otadata (0x10000, 0x2000) + two 3 MB OTA slots, ota_0 at 0x20000 and ota_1 at 0x320000**
@@ -220,9 +229,9 @@ tier (`test_host_e2e.py`) and hardware.
   `status` -> idle, `kvprobe set 0a0b0c`, power off, boot the same flash file, `kvprobe get` ->
   `0a0b0c`; and a CRC-broken `sec_peer_0` (the first peer-bond slot, `ble_store_kv.c`) in real NVS
   boots `LOG store: corrupt record sec_peer_0 ignored` + idle, keeps the intact records, and does not
-  reboot (exactly one `ESP-ROM:` banner after 3 s); and the no-WiFi-driver path (`CONFIG_CALI_WIFI=n`):
-  `LOG wifi: driver unavailable` exactly once, `status` idle without a `wifi` member, `wifi status`
-  -> `LOG wifi: not enabled`, no reboot. The `qemu` fixture (`conftest.py`) runs `run_qemu.sh` under the same `Firmware` line
+  reboot (exactly one `ESP-ROM:` banner after 3 s); and the QEMU station: a fresh flash in setup mode,
+  `wifi set` -> station, no reboot. `tests/firmware/test_qemu_web.py`: the web server over the
+  forwarded port (below). The `qemu` fixture (`conftest.py`) runs `run_qemu.sh` under the same `Firmware` line
   reader as the host tier. Boot to `STATE` takes ~0.3 s.
 
 Locally (repo root; the image runs natively on Apple silicon):
@@ -231,7 +240,7 @@ Locally (repo root; the image runs natively on Apple silicon):
 docker run --rm -v "$PWD":/project -w /project/firmware espressif/idf:v6.1 bash -c '
   . $IDF_PATH/export.sh >/dev/null &&
   idf.py -B build-qemu -D SDKCONFIG=build-qemu/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;qemu/sdkconfig.qemu" build &&
-  cd /project && pip install -q pytest && CALI_QEMU=1 python -m pytest tests/firmware/test_qemu_boot.py tests/firmware/test_qemu_ota.py -v'
+  cd /project && pip install -q pytest && CALI_QEMU=1 python -m pytest tests/firmware/test_qemu_boot.py tests/firmware/test_qemu_ota.py tests/firmware/test_qemu_web.py -v'
 ```
 
 Interactive: `docker run --rm -it -v "$PWD":/project -w /project/firmware espressif/idf:v6.1 bash -c
@@ -651,7 +660,7 @@ Four more requirements describe cross-cutting properties, not one C module: R_FW
 
 **R_FW_WIFI_PROVISION**, **R_FW_HTTP_STATUS**, **R_FW_WIFI_BLE_COEX** (the WiFi/web slice) are
 defined in the header comments of the WiFi, web and HTTP headers (see `docs/firmware-api.rst`), with their verifying tests (`T_WIFI_SM_REF`,
-`T_FW_WIFI_SM_PARITY`, `T_FW_CAPTIVE_DNS`, `T_FW_NET_HOST`, `T_FW_QEMU_NO_WIFI_DRIVER`,
+`T_FW_WIFI_SM_PARITY`, `T_FW_CAPTIVE_DNS`, `T_FW_NET_HOST`, `T_FW_QEMU_ETH_STATION`,
 `T_FW_HTTP_CORE`, `T_FW_WEB_HANDLERS`, `T_FW_JSON_WRITER`, `T_FW_WEB_STRINGS`,
 `T_FW_ESP_SCREENSHOT_FIXTURES`, `T_FW_WIFI_LOSS_SESSION`, `T_FW_WEB_E2E`) declared in the test
 modules' docstrings.

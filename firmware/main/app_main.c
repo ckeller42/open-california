@@ -20,9 +20,11 @@
  * generated UI bundle + recovery page, the same bytes the host serves) and the runner's boot. The
  * tick then also runs cali_net_esp_poll (the only place WiFi/IP events, queued by the ESP event
  * task, reach the runner) -> cali_wifi_run_tick -> cali_captive_dns_poll -> cali_web_poll, in
- * host_main.c's order, on the owner task. No WiFi driver (esp_wifi_init fails, or the QEMU image,
- * built with CONFIG_CALI_WIFI=n): "LOG wifi: driver unavailable" once; the WiFi SM stays
- * WIFI_UNPROVISIONED (console: no "wifi" in STATE, "wifi: not enabled"), nothing listens.
+ * host_main.c's order, on the owner task. No WiFi driver (esp_wifi_init fails, or an image built with
+ * CONFIG_CALI_WIFI=n and no CONFIG_CALI_QEMU_ETH): "LOG wifi: driver unavailable" once; the WiFi SM stays
+ * WIFI_UNPROVISIONED (console: no "wifi" in STATE, "wifi: not enabled"), nothing listens. The QEMU image
+ * (CONFIG_CALI_WIFI=n + CONFIG_CALI_QEMU_ETH) takes the WiFi path with QEMU's Ethernet as the station
+ * (net_esp.c, qemu_eth_start below).
  *
  * Firmware update (R_FW_OTA, components/cali_ota): with WiFi up, an OTA task fetches the GitHub
  * release on request (POST /api/ota, console "ota …"); the owner task only starts it and reads its
@@ -50,7 +52,8 @@
  * from NVS (cali_ble_store_init, what cali_ble_nimble_init does on the BLE path) so a damaged record
  * meets the real NVS code; plus the "kvprobe" console command (set/get a record through cali_kv_*,
  * or plant a CRC-broken one with the raw NVS API) for the QEMU tests
- * (tests/firmware/test_qemu_boot.py). Never in the release image.
+ * (tests/firmware/test_qemu_boot.py). With CONFIG_CALI_QEMU_ETH the network runs on QEMU's Ethernet
+ * (see WiFi above; tests/firmware/test_qemu_web.py). Never in the release image.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -540,8 +543,9 @@ static void console_init(void) {
 }
 
 #if CONFIG_CALI_QEMU_ETH
-/* The QEMU tier's OTA network (Kconfig CALI_QEMU_ETH): QEMU's OpenCores Ethernet MAC with DHCP from its user
- * network. The OTA task is the only user. */
+/* The QEMU tier's network (Kconfig CALI_QEMU_ETH): QEMU's OpenCores Ethernet MAC with DHCP from its user
+ * network. net_esp.c's QEMU branch makes it the WiFi runner's station: the web server, the OTA task and SNTP
+ * run on it as on a joined WiFi (test_qemu_web.py, test_qemu_ota.py). */
 static void qemu_eth_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg, (void)base, (void)id;
     const ip_event_got_ip_t *e = data;
@@ -585,12 +589,12 @@ static void wifi_init(const cali_transport_t *t) {
     if (e != ESP_OK || id_rc < 0 || cali_net_esp_init(ap_ssid, ap_psk) != 0) {
         cali_log("wifi: driver unavailable");   /* exact text: test_qemu_boot.py */
         memset(ap_psk, 0, sizeof ap_psk);
-#if CONFIG_CALI_QEMU_ETH
-        if (e == ESP_OK && qemu_eth_start() == 0) cali_ota_esp_start();   /* test_qemu_ota.py */
-#endif
         return;
     }
     memset(ap_psk, 0, sizeof ap_psk);
+#if CONFIG_CALI_QEMU_ETH
+    qemu_eth_start();   /* the station of net_esp.c's QEMU branch; its handler is registered: no lease is missed */
+#endif
     s_wifi = 1;
     cali_wifi_run_init(&cali_net_esp);
     if (cali_web_init(&cali_net_esp, t, NET_HTTP_PORT) != 0) cali_log("http: cannot listen on port %d", NET_HTTP_PORT);

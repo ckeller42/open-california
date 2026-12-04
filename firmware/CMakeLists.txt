@@ -23,10 +23,11 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(cali_fw)
 
 # The QEMU boot tier's probe (main/Kconfig.projbuild CONFIG_CALI_QEMU_PROBE: kvprobe console command,
-# no BT controller init) must never ship: without the option, "kvprobe" must not appear anywhere in
-# the ELF (code, strings or symbols).
+# no BT controller init; CONFIG_CALI_QEMU_ETH: the Ethernet station of net_esp.c) must never ship: without
+# the option, neither "kvprobe" nor "QEMU Ethernet station" may appear anywhere in the ELF (code, strings
+# or symbols).
 if(NOT CONFIG_CALI_QEMU_PROBE)
     add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
-        COMMAND sh -c "if grep -aq kvprobe \"$<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>\"; then echo 'cali_fw: kvprobe (QEMU probe) linked into the release image' >&2; exit 1; fi"
+        COMMAND sh -c "if grep -aqE 'kvprobe|QEMU Ethernet station' \"$<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>\"; then echo 'cali_fw: the QEMU probe (kvprobe or the Ethernet station) linked into the release image' >&2; exit 1; fi"
         VERBATIM)
 endif()

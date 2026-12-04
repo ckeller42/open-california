@@ -41,9 +41,9 @@
 #include "sdkconfig.h"
 #include "cali_platform.h"
 
-#if !CONFIG_CALI_WIFI
+#if !CONFIG_CALI_WIFI && !CONFIG_CALI_QEMU_ETH
 
-/* No WiFi driver in this image (QEMU): init refuses, the table is never used. */
+/* No WiFi driver and no QEMU Ethernet in this image: init refuses, the table is never used. */
 static void nw_set_sink(cali_net_sink_t sink, void *ctx) { (void)sink; (void)ctx; }
 static int nw_2str(const char *a, const char *b) { (void)a; (void)b; return -1; }
 static int nw_void(void) { return -1; }
@@ -78,7 +78,7 @@ int cali_net_esp_init(const char *ap_ssid, const char *ap_psk) {
 
 void cali_net_esp_poll(uint64_t now_ms) { (void)now_ms; }
 
-#else /* CONFIG_CALI_WIFI */
+#else /* CONFIG_CALI_WIFI || CONFIG_CALI_QEMU_ETH: the real lwIP sockets below serve both */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -87,11 +87,14 @@ void cali_net_esp_poll(uint64_t now_ms) { (void)now_ms; }
 #include "esp_err.h"
 #include "esp_event.h"
 #include "esp_netif.h"
-#include "esp_wifi.h"
-#include "dhcpserver/dhcpserver.h"
 #include "freertos/FreeRTOS.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
+
+#if CONFIG_CALI_WIFI
+
+#include "esp_wifi.h"
+#include "dhcpserver/dhcpserver.h"
 #include "mdns.h"
 
 #define RING_MAX 16
@@ -653,6 +656,93 @@ void cali_net_esp_poll(uint64_t now_ms) {
     }
 }
 
+#else /* CONFIG_CALI_QEMU_ETH (probe build only): the station is QEMU's Ethernet */
+
+/* QEMU's esp32s3 has no WiFi radio. The WiFi runner's station is QEMU's OpenCores Ethernet instead
+ * (open_eth, started by app_main after cali_net_esp_init, DHCP from QEMU's user network): sta_start takes any
+ * credentials and the Ethernet's DHCP lease is the join (STA_GOT_IP); ap_start brings up nothing and reports
+ * the setup hotspot up, so the page is on the Ethernet address in every mode. The real WiFi SM decides the
+ * mode from these events, as on the board: no credentials = setup, a join = station (test_qemu_web.py).
+ * No scan, no mDNS, no RSSI, never STA_LOST/STA_FAILED. */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_eth_ip;      /* host byte order; written by the event task (s_mux) */
+static cali_net_sink_t s_sink; /* the rest: the owner task only */
+static void *s_sink_ctx;
+static int s_join;             /* sta_start seen, its STA_GOT_IP not delivered yet */
+static int s_ap_up, s_ap_down; /* AP_STARTED / AP_STOPPED owed to the sink */
+
+static void on_eth_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    const ip_event_got_ip_t *g = data;
+    (void)arg, (void)base, (void)id;
+    taskENTER_CRITICAL(&s_mux);
+    s_eth_ip = ntohl(g->ip_info.ip.addr);
+    taskEXIT_CRITICAL(&s_mux);
+}
+
+static void set_sink(cali_net_sink_t sink, void *ctx) {
+    s_sink = sink;
+    s_sink_ctx = ctx;
+}
+
+static int sta_start(const char *ssid, const char *psk) {
+    if (!ssid || !ssid[0] || !psk) return -1;
+    s_join = 1;
+    return 0;
+}
+
+static int sta_stop(void) {
+    s_join = 0;
+    return 0;
+}
+
+static int ap_start(const char *ssid, const char *psk) {
+    (void)ssid, (void)psk;
+    s_ap_up = 1;
+    return 0;
+}
+
+static int ap_stop(void) {
+    s_ap_down = 1;
+    return 0;
+}
+
+static int scan(void) { return -1; }
+static int sta_rssi(void) { return 0; }
+static int mdns_announce(const char *hostname, uint16_t port) {
+    (void)hostname, (void)port;
+    return -1;
+}
+
+static void deliver(cali_net_ev_t ev, uint32_t ip) {
+    cali_net_event_t e;
+    memset(&e, 0, sizeof e);
+    e.ev = ev;
+    e.ip = ip;
+    if (s_sink) s_sink(&e, s_sink_ctx);
+}
+
+void cali_net_esp_poll(uint64_t now_ms) {
+    uint32_t ip;
+    (void)now_ms;
+    taskENTER_CRITICAL(&s_mux);
+    ip = s_eth_ip;
+    taskEXIT_CRITICAL(&s_mux);
+    if (s_ap_up) {
+        s_ap_up = 0;
+        deliver(CALI_NET_EV_AP_STARTED, 0);
+    }
+    if (s_ap_down) {
+        s_ap_down = 0;
+        deliver(CALI_NET_EV_AP_STOPPED, 0);
+    }
+    if (s_join && ip) {   /* a join before the lease (the boot's) waits for it */
+        s_join = 0;
+        deliver(CALI_NET_EV_STA_GOT_IP, ip);
+    }
+}
+
+#endif /* CONFIG_CALI_WIFI */
+
 /* ---- sockets: lwIP BSD, IPv4, non-blocking ---- */
 
 static int would_block(void) {
@@ -768,6 +858,15 @@ const cali_net_t cali_net_esp = {
     .udp_sendto = udp_sendto,
 };
 
+#if !CONFIG_CALI_WIFI   /* CONFIG_CALI_QEMU_ETH */
+int cali_net_esp_init(const char *ap_ssid, const char *ap_psk) {
+    (void)ap_ssid, (void)ap_psk;
+    if (esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_eth_ip, NULL) != ESP_OK) return -1;
+    cali_log("net: QEMU Ethernet station (probe build)");   /* never in a release image (firmware/CMakeLists.txt) */
+    return 0;
+}
+#else
+
 /* ---- init ---- */
 
 #define TRY(call)                                                            \
@@ -868,3 +967,4 @@ fail:
 }
 
 #endif /* CONFIG_CALI_WIFI */
+#endif /* CONFIG_CALI_WIFI || CONFIG_CALI_QEMU_ETH */
