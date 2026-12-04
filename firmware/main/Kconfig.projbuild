@@ -1,7 +1,7 @@
 menu "open-california firmware (#154)"
 
     config CALI_QEMU_PROBE
-        bool "QEMU build: no BT controller init, kvprobe console command"
+        bool "QEMU build: no BT controller init, kvprobe/flogprobe console commands"
         default n
         help
             For the QEMU boot tier only (firmware/qemu/sdkconfig.qemu, CI job firmware-qemu); never
@@ -18,6 +18,11 @@ menu "open-california firmware (#154)"
             3. Sends the diagnostics records to the console ("LOG diag {...}") instead of the SD
                log, and adds the console command "diagprobe": the next tick writes the diag record
                at once, not after CALI_DIAG_PERIOD_MS.
+            4. Starts the SD task without the board package: no card, so the flash log (the `log`
+               LittleFS partition) is the store, and adds the console command "flogprobe write <n>
+               [pad]" / "flogprobe page <since> <max>" (records through cali_sdlog_text, a
+               GET /api/log page back; tests/firmware/test_qemu_flog.py). The POST_BUILD check also
+               refuses "flogprobe".
 
     config CALI_QEMU_ETH
         bool "QEMU build: QEMU's Ethernet (open_eth) as the WiFi runner's station"

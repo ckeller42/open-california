@@ -52,8 +52,10 @@
  * from NVS (cali_ble_store_init, what cali_ble_nimble_init does on the BLE path) so a damaged record
  * meets the real NVS code; plus the "kvprobe" console command (set/get a record through cali_kv_*,
  * or plant a CRC-broken one with the raw NVS API) for the QEMU tests
- * (tests/firmware/test_qemu_boot.py). With CONFIG_CALI_QEMU_ETH the network runs on QEMU's Ethernet
- * (see WiFi above; tests/firmware/test_qemu_web.py). Never in the release image.
+ * (tests/firmware/test_qemu_boot.py); the SD task without a card, so the flash log is the store, and
+ * the "flogprobe" console command (write records, read a log page; test_qemu_flog.py). With
+ * CONFIG_CALI_QEMU_ETH the network runs on QEMU's Ethernet (see WiFi above;
+ * tests/firmware/test_qemu_web.py). Never in the release image.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -112,6 +114,8 @@
 #if CONFIG_CALI_DISPLAY
 #include "cali_display.h"
 #include "cali_lora_esp.h"
+#endif
+#if CONFIG_CALI_DISPLAY || CONFIG_CALI_QEMU_PROBE
 #include "cali_sdcard_esp.h"
 #endif
 #include "cali_energy.h"
@@ -356,6 +360,55 @@ static int kvprobe_line(const char *line) {
     }
     return 1;
 }
+
+/* The flash log in QEMU (R_FW_FLASH_LOG, test_qemu_flog.py), through the real SD task:
+ * "flogprobe write <n> [pad]" queues n text records {"ev":"flogprobe","i":1..n,"pad":"x"*pad} with
+ * cali_sdlog_text (waits while the queue is full) -> "LOG flogprobe wrote <n>"; "flogprobe page
+ * <since> <max>" reads one GET /api/log page (the SD task syncs first) -> one "LOG flogprobe rec <line>" per
+ * record, then "LOG flogprobe page <trailer>". Errors: "LOG flogprobe error ...". Owner task; it blocks. */
+static int flogprobe_line(const char *line) {
+    static const char PAD[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    unsigned long a = 0, b = 0;
+    if (strncmp(line, "flogprobe", 9) != 0 || (line[9] != ' ' && line[9] != 0)) return 0;
+    if (sscanf(line, "flogprobe write %lu %lu", &a, &b) >= 1) {
+        char body[CALI_SDLOG_DATA_MAX];
+        if (b > sizeof PAD - 1) b = sizeof PAD - 1;
+        for (unsigned long i = 1; i <= a; i++) {
+            snprintf(body, sizeof body, "\"ev\":\"flogprobe\",\"i\":%lu,\"pad\":\"%.*s\"", i, (int)b, PAD);
+            for (int tries = 0; cali_sdlog_text(body) != 0; tries++) {
+                if (tries == 500) {   /* 5 s: no store takes records */
+                    cali_log("flogprobe error: record %lu not queued", i);
+                    return 1;
+                }
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        }
+        cali_log("flogprobe wrote %lu", a);
+    } else if (sscanf(line, "flogprobe page %lu %lu", &a, &b) == 2) {
+        const char *body = NULL;
+        size_t len = 0;
+        int rc = 0;
+        if (cali_sdlog_page_request((uint32_t)a, (uint32_t)b) != 0) {
+            cali_log("flogprobe error: page refused");
+            return 1;
+        }
+        for (int t = 0; t < 60000 && (rc = cali_sdlog_page_result(&body, &len)) == 0; t++) vTaskDelay(pdMS_TO_TICKS(10));
+        if (rc != 1) {
+            cali_log("flogprobe error: page %s", rc ? "failed" : "timed out");
+            return 1;
+        }
+        for (size_t i = 0; i < len;) {   /* the trailer is the last line */
+            const char *nl = memchr(body + i, '\n', len - i);
+            size_t n = nl ? (size_t)(nl - (body + i)) : len - i;
+            cali_log("flogprobe %s %.*s", i + n + 1 >= len ? "page" : "rec", (int)n, body + i);
+            i += n + 1;
+        }
+    } else {
+        cali_log("flogprobe error: usage flogprobe write <n> [pad] | flogprobe page <since> <max>");
+    }
+    return 1;
+}
 #endif
 
 /* Owner task: the due tick, then every queued line (only once ready). */
@@ -412,7 +465,7 @@ static void do_work(void) {
     while (xQueueReceive(s_lines, line, 0) == pdTRUE) {
 #if CONFIG_CALI_QEMU_PROBE
         if (strcmp(line, "diagprobe") == 0) s_diag_probe = 1;
-        else if (!kvprobe_line(line))
+        else if (!kvprobe_line(line) && !flogprobe_line(line))
 #endif
 #if CONFIG_CALI_DISPLAY
             if (!cali_display_shot_line(line) && !cali_display_touch_line(line) && !cali_i2c_dump_line(line))
@@ -724,6 +777,8 @@ void app_main(void) {
 #if CONFIG_CALI_DISPLAY
     if (cali_display_init(ble) == 0) cali_sdcard_esp_start();   /* -1: no screen (and no SD); BLE/WiFi carry on */
     cali_lora_esp_start();   /* R_FW_LORA: idle, no pin touched, until exp_lora is on */
+#elif CONFIG_CALI_QEMU_PROBE
+    cali_sdcard_esp_start();   /* no board: no card, the flash log alone (test_qemu_flog.py) */
 #endif
 
     const esp_timer_create_args_t targs = {.callback = tick_cb, .name = "cali_tick"};

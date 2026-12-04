@@ -512,16 +512,17 @@ jobs:
 
   # The "chip simulator" tier (#154 Task 9): the esp32s3 image boots in Espressif's QEMU (pinned by
   # the IDF: tools/tools.json, esp-develop-9.2.2-20260417, in the same container). Its own variant
-  # (qemu/sdkconfig.qemu: UART0 console, CONFIG_CALI_QEMU_PROBE = kvprobe command + no BT controller
-  # init), built here and never uploaded, so the probe never ships; firmware-build's release image
-  # fails its build if "kvprobe" (or the QEMU Ethernet station) reaches the ELF. Proves boot, the console
-  # line protocol on the no-controller path, NVS (the bond store) surviving a reboot, the OTA path and the
-  # web server on QEMU's Ethernet (forwarded to the runner's 127.0.0.1). No Bluetooth in QEMU.
+  # (qemu/sdkconfig.qemu: UART0 console, CONFIG_CALI_QEMU_PROBE = kvprobe + flogprobe commands + no BT
+  # controller init), built here and never uploaded, so the probe never ships; firmware-build's release
+  # image fails its build if "kvprobe", "flogprobe" (or the QEMU Ethernet station) reaches the ELF. Proves
+  # boot, the console line protocol on the no-controller path, NVS (the bond store) surviving a reboot, the
+  # OTA path, the web server on QEMU's Ethernet (forwarded to the runner's 127.0.0.1) and the flash log
+  # (test_qemu_flog*.py; littlefs-python seeds a full partition). No Bluetooth in QEMU.
   firmware-qemu:
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.firmware != 'false') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # ~12 min with the web tests (build ~3, tests ~8.5 on a 16-core host); a hang must not burn 6 h
+    timeout-minutes: 30   # build ~3 min; the tests run on 4 workers, test_qemu_flog_full.py alone takes about 9 min; a hang must not burn 6 h
     container: espressif/idf:v6.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -546,8 +547,9 @@ jobs:
       - name: Boot in QEMU + NVS persistence
         run: |
           . "$IDF_PATH/export.sh"
-          pip install pytest
-          CALI_QEMU=1 python -m pytest tests/firmware/test_qemu_boot.py tests/firmware/test_qemu_ota.py tests/firmware/test_qemu_web.py -v
+          pip install pytest pytest-xdist littlefs-python==0.19.1
+          # one QEMU per worker (each on one host thread); loadfile keeps test_qemu_ota.py (port 8070) on one worker
+          CALI_QEMU=1 python -m pytest -n 4 --dist loadfile tests/firmware/test_qemu_boot.py tests/firmware/test_qemu_ota.py tests/firmware/test_qemu_web.py tests/firmware/test_qemu_flog.py tests/firmware/test_qemu_flog_full.py -v
 
   # Which heavy jobs a PR needs: tools/ci_changes.py holds one path filter per area (what each job
   # builds, imports or serves; ci.yml itself runs everything) and prints one output per area. A push
