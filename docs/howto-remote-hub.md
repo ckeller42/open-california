@@ -476,6 +476,22 @@ end
    normal phone scanner app: it shows the app password and the key on the screen and in its history.
    **Check:** `npx wrangler secret list` names `HUB_KEY`, and the LoRa smoke test below passes.
 
+   **Without a camera:** the [settings backup](firmware.md#settings-backup-r_fw_settings_backup)
+   carries the same key as `kv.hub_key` (16 bytes, base64). From a computer in the van's WiFi, take
+   the key straight from the backup into the bridge, again without a file:
+
+   ```sh
+   curl -s -X POST -H 'Content-Type: application/json' -d '{"confirm":true}' \
+     http://<satellite IP>/api/backup |
+     python3 -c 'import sys,json,base64;print(base64.b64decode(json.load(sys.stdin)["kv"]["hub_key"]).hex(),end="")' |
+     npx wrangler secret put HUB_KEY
+   ```
+
+   The pipeline needs `python3`. The backup also holds the WiFi password, the hub passwords and the
+   bond: only the key leaves the pipe. The route answers only in the van's WiFi, not through the hub.
+   Run it only after the hub setup: a satellite without a hub has no `hub_key`, `python3` stops with
+   a `KeyError`, and `wrangler` stores an empty secret (the bridge then answers 500).
+
 ## The van setup in one picture
 
 Steps 2 to 4 of section 5, and the first command over the hub.
