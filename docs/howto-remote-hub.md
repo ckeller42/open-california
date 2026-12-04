@@ -487,8 +487,10 @@ end
      npx wrangler secret put HUB_KEY
    ```
 
-   The backup also holds the WiFi password, the hub passwords and the bond: only the key leaves
-   the pipe. The route answers only in the van's WiFi, not through the hub.
+   The pipeline needs `python3`. The backup also holds the WiFi password, the hub passwords and the
+   bond: only the key leaves the pipe. The route answers only in the van's WiFi, not through the hub.
+   Run it only after the hub setup: a satellite without a hub has no `hub_key`, `python3` stops with
+   a `KeyError`, and `wrangler` stores an empty secret (the bridge then answers 500).
 
 ## The van setup in one picture
 
