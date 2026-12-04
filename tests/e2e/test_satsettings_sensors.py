@@ -130,6 +130,63 @@ def test_add_with_a_name(stub, error_gated_page, locale, lang):
         assert stub.sensor_posts == [{"add": GOVEE_A["id"], "alias": "innen"}]
 
 
+DISPLAY = "Display name (optional, max. 24 bytes)"
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+def test_add_with_a_display_name(stub, error_gated_page, locale, lang):
+    """The display name (any text: umlauts, spaces) goes with the alias; the row shows it first.
+
+    .. test:: Satellite settings' Sensors box: a display name on add and rename, checked on the page
+       :id: T_UI_SAT_SENSORS_NAME
+       :links: R_FW_SENSORS
+    """
+    with _open(error_gated_page, stub, lang) as pg:
+        row = _seen_row(pg, "GVH5074_0001")
+        row.get_by_role("button", name=tr("Add", lang)).click()
+        row.get_by_role("textbox", name=tr("Name (a–z, 0–9, -, _)", lang)).fill("kuehlschrank")
+        row.get_by_role("textbox", name=tr(DISPLAY, lang)).fill("  Kühlschrank ")
+        row.get_by_role("button", name=tr("Add", lang)).click()
+        expect(pg.locator("#sens-cfg .row", has_text=" · Kühlschrank (kuehlschrank) · ")).to_be_visible()
+        assert stub.sensor_posts == [{"add": GOVEE_A["id"], "alias": "kuehlschrank", "name": "Kühlschrank"}]
+
+
+@pytest.mark.parametrize("locale,lang", LOCALES)
+def test_rename_sets_and_clears_the_display_name(stub, error_gated_page, locale, lang):
+    _configured(stub, (GOVEE_A, "innen", GOVEE_VALUE))
+    with _open(error_gated_page, stub, lang) as pg:
+        _cfg_row(pg, "innen").get_by_role("button", name=tr("Rename", lang)).click()
+        row = pg.locator("#sens-cfg .row").first
+        row.get_by_role("textbox", name=tr(DISPLAY, lang)).fill("Innen links")
+        row.get_by_role("button", name=tr("Save", lang)).click()
+        row = pg.locator("#sens-cfg .row", has_text=" · Innen links (innen) · ")
+        expect(row).to_be_visible()
+        row.get_by_role("button", name=tr("Rename", lang)).click()
+        d = row.get_by_role("textbox", name=tr(DISPLAY, lang))
+        expect(d).to_have_value("Innen links")
+        d.fill("")
+        row.get_by_role("button", name=tr("Save", lang)).click()
+        expect(_cfg_row(pg, "innen")).to_be_visible()
+        assert stub.sensor_posts == [
+            {"id": GOVEE_A["id"], "alias": "innen", "name": "Innen links"},
+            {"id": GOVEE_A["id"], "alias": "innen", "name": ""},
+        ]
+
+
+@pytest.mark.parametrize("bad", ["Ä" * 13, "Kühlschrank hinten links"])  # 26 and 25 bytes
+@pytest.mark.parametrize("locale,lang", LOCALES)
+def test_a_too_long_display_name_is_refused_before_posting(stub, error_gated_page, locale, lang, bad):
+    with _open(error_gated_page, stub, lang) as pg:
+        row = _seen_row(pg, "GVH5074_0001")
+        row.get_by_role("button", name=tr("Add", lang)).click()
+        row.get_by_role("textbox", name=tr(DISPLAY, lang)).fill(bad)
+        row.get_by_role("button", name=tr("Add", lang)).click()
+        expect(pg.locator("#sens-msg")).to_have_text(
+            tr("Display name too long (max. 24 bytes; ä, ö, ü count as 2)", lang)
+        )
+        assert stub.sensor_posts == []
+
+
 def test_a_second_sensor_of_a_type_needs_a_name(stub, error_gated_page):
     with _open(error_gated_page, stub, "en") as pg:
         _add(pg, "en", "GVH5074_0001")
@@ -148,7 +205,9 @@ def test_an_invalid_name_is_refused_before_posting(stub, error_gated_page, local
     with _open(error_gated_page, stub, lang) as pg:
         row = _add(pg, lang, "GVH5074_0001", name=bad)
         expect(pg.locator("#sens-msg")).to_have_text(tr("Use a–z, 0–9, - or _ (max. 16)", lang))
-        expect(row.get_by_role("textbox")).to_be_visible()  # the form stays open to fix it
+        expect(
+            row.get_by_role("textbox", name=tr("Name (a–z, 0–9, -, _)", lang))
+        ).to_be_visible()  # the form stays open to fix it
         assert stub.sensor_posts == []
 
 
@@ -187,7 +246,15 @@ def test_cancel_closes_the_add_form(stub, error_gated_page):
 def _configured(stub, *rows):
     sens = stub.fixtures["satellite"]["/api/sensors"]
     sens["configured"] = [
-        {"id": r["id"], "type": r["type"], "alias": a, "last_seen_s": 6, "value": v, "has_key": False}
+        {
+            "id": r["id"],
+            "type": r["type"],
+            "alias": a,
+            "name": "",
+            "last_seen_s": 6,
+            "value": v,
+            "has_key": False,
+        }
         for r, a, v in rows
     ]
     sens["seen"] = [s for s in sens["seen"] if s["id"] not in {r["id"] for r, _, _ in rows}]
@@ -262,7 +329,7 @@ def test_the_poll_leaves_an_open_step_alone(stub, error_gated_page, step):
         if step == "add":
             row = _seen_row(pg, "GVH5074_0002")
             row.get_by_role("button", name="Add").click()
-            row.get_by_role("textbox").fill("aussen")
+            row.get_by_role("textbox", name="Name (a–z, 0–9, -, _)").fill("aussen")
         else:
             row = _cfg_row(pg, "innen")
             row.get_by_role(
@@ -273,7 +340,7 @@ def test_the_poll_leaves_an_open_step_alone(stub, error_gated_page, step):
         pg.evaluate(POLL)
         assert row.inner_text() == before
         if step == "add":
-            expect(row.get_by_role("textbox")).to_have_value("aussen")
+            expect(row.get_by_role("textbox", name="Name (a–z, 0–9, -, _)")).to_have_value("aussen")
 
 
 def test_the_key_field_shows_what_is_typed(stub, error_gated_page):
@@ -294,7 +361,7 @@ def test_a_double_tap_on_ok_posts_once_and_shows_no_error(stub, error_gated_page
         if step == "add":
             row = _seen_row(pg, "GVH5074_0002")
             row.get_by_role("button", name="Add").click()
-            row.get_by_role("textbox").fill("aussen")
+            row.get_by_role("textbox", name="Name (a–z, 0–9, -, _)").fill("aussen")
             row.get_by_role("button", name="Add").dblclick()
             expect(_cfg_row(pg, "aussen")).to_be_visible()
         else:
@@ -314,7 +381,11 @@ def test_an_opened_step_takes_the_focus(stub, error_gated_page, step):
     with _open(error_gated_page, stub, "en") as pg:
         row = _seen_row(pg, "GVH5074_0002") if step == "add" else _cfg_row(pg, "innen")
         row.get_by_role("button", name={"add": "Add", "remove": "Remove", "rename": "Rename"}[step]).click()
-        target = row.get_by_role("button", name="Cancel") if step == "remove" else row.get_by_role("textbox")
+        target = (
+            row.get_by_role("button", name="Cancel")
+            if step == "remove"
+            else row.get_by_role("textbox", name="Name (a–z, 0–9, -, _)")
+        )
         expect(target).to_be_focused()
 
 

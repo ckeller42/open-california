@@ -31,7 +31,7 @@
  * @typedef {{state: string|null, lux: number|null, brightness_pct: number|null, sensor: string|null, auto: boolean, prox_wake: boolean, motion_wake: boolean, min: number, max: number, offset: number}} SatDisplay
  * @typedef {{mode?: string, ssid?: string|null, ip?: string|null, rssi?: number|null, ap_ssid?: string|null}} SatWifi
  * @typedef {SatWifi & {last_error?: string|null, reverted?: boolean, scan?: {ssid: string, rssi: number, secure: boolean}[]}} SatWifiGet  GET /api/wifi
- * @typedef {{id: number, type: string, alias: string, last_seen_s: number|null, value: Record<string, number|null>|null}} SatSensCfg
+ * @typedef {{id: number, type: string, alias: string, name?: string, last_seen_s: number|null, value: Record<string, number|null>|null}} SatSensCfg
  * @typedef {{id: number, type: string, model: string, rssi: number, value?: Record<string, number|null>|null}} SatSensSeen
  * @typedef {{module: string, joined: boolean, at_unanswered: number, last_s: number|null, airtime_ms_24h: number, airtime_charged_ms_24h: number, setup: string, dev_eui: string|null}} SatLora  device.lora (R_FW_LORA_SETUP)
  * @typedef {{configured: SatSensCfg[], seen: SatSensSeen[], scan: string, error?: string}} SatSensors  GET/POST /api/sensors
@@ -158,8 +158,8 @@
  */
 /**
  * One external BLE sensor's last reading, the ESP's `/api/state` `ext.<alias>` (R_FW_SENSORS): its
- * `type` (govee | victron_mppt | victron_battery | a future one), its fields (`null` = not read
- * yet) and the reading's age in s (`null` before the first one).
+ * `type` (govee | victron_mppt | victron_battery | a future one), its display `name` (only when the
+ * owner set one), its fields (`null` = not read yet) and the reading's age in s (`null` before the first one).
  * @typedef {Record<string, number|string|null>} SensorReading
  */
 /**
@@ -516,6 +516,10 @@ const brightnessText = (v) => (v == null || v >= 13 ? "—" : v === 11 ? "def" :
 // motion actuators behind a dialog. `readouts[].get(state)` formats a live value.
 /** @type {(s: string) => string} */
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ") : s);
+/** The name people read for an external sensor: its display name, else its alias (R_FW_SENSORS), as `bare`
+ * shows it (capitalised; the thermostat shows it as it is).
+ * @param {string} alias @param {SensorReading|undefined|null} e @param {(s: string) => string} [bare] @returns {string} */
+const extName = (alias, e, bare = cap) => (e && typeof e.name === "string" && e.name) || bare(alias);
 
 // Cooler fault-enum -> banner text (see semantics.cooler / vf/c.java). Absent/"" = no fault.
 /** @type {Record<string, string>} */
@@ -983,7 +987,7 @@ const FEATURES = {
         const all = (s.faults || []).map((/** @type {string} */ f) => t(ENERGY_FAULT_MSG[f] || f));
         const mppt = extEntries("victron_mppt");
         for (const [alias, e] of mppt) {
-          if (e.error_code) all.push(tf("Solar charger error {n}", { n: e.error_code }) + ` (${cap(alias)})`);
+          if (e.error_code) all.push(tf("Solar charger error {n}", { n: e.error_code }) + ` (${extName(alias, e)})`);
         }
         return all.length ? all.join(" · ") : t("none");
       } },
@@ -3673,7 +3677,7 @@ async function satLoraForget(close) {
 /** @type {Record<string, string>} type -> its name */
 const SENS_TYPE = { govee: "Thermo-hygrometer (Govee)", victron_mppt: "Solar charger (Victron)", victron_battery: "Battery sense (Victron)" };
 /** @type {Record<string, string>} */
-const SENS_ERR = { bad_alias: "Name already used", bad_key: "Key must be 32 hex digits",
+const SENS_ERR = { bad_alias: "Name already used", bad_key: "Key must be 32 hex digits", bad_name: "The device refused this display name",
   key_mismatch: "Key does not match this device", full: "Sensor list is full (16)" };
 /** a field name -> its unit, in display order (the rest is not shown here) @type {[RegExp, string][]} */
 const SENS_UNIT = [[/_c$/, "°C"], [/humidity/, "%"], [/voltage/, "V"], [/power/, "W"], [/kwh/, "kWh"], [/current/, "A"], [/^battery$/, "%"]];   // battery: the sensor's own, "🔋 49 %"
@@ -3709,6 +3713,22 @@ function sensName(value, ph) {
   n.value = value;
   return n;
 }
+/** A display-name field (any text). @param {string} value @returns {HTMLInputElement} */
+function sensDisplayField(value) {
+  const n = h("input", { type: "text", autocomplete: "off", placeholder: T(SENS_DISPLAY), "aria-label": T(SENS_DISPLAY) });
+  n.value = value;
+  return n;
+}
+const SENS_DISPLAY = "Display name (optional, max. 24 bytes)";
+/** The display name typed (trimmed, NFC); null (and the error shown) when the firmware would refuse it:
+ * over 24 bytes of UTF-8 or a control character (sensors.c cali_sensors_name_ok).
+ * @param {HTMLInputElement} n @returns {string|null} */
+function sensDisplay(n) {
+  const v = n.value = n.value.trim().normalize("NFC");
+  if (new TextEncoder().encode(v).length > 24) { sensErr("Display name too long (max. 24 bytes; ä, ö, ü count as 2)"); return null; }
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(v)) { sensErr("No control characters in the display name"); return null; }
+  return v;
+}
 /** The name typed, lowercased; null (and the error shown) when invalid, or missing but needed.
  * @param {HTMLInputElement} n @param {boolean} need @returns {string|null} */
 function sensAlias(n, need) {
@@ -3739,14 +3759,22 @@ function satRenderSens(s) {
   if (wait) wait.textContent = "";   // the wizard's "Searching for sensors…": the list answers it
   cfg.replaceChildren(); seen.replaceChildren();
   for (const c of s.configured) {
-    const [row, acts] = sensRow([T(SENS_TYPE[c.type] || c.type), c.alias, ...(c.value ? sensVals(c.value) : ["—"]),
+    const shown = c.name ? `${c.name} (${c.alias})` : c.alias;   // the display name first, the alias for the thermostat & co.
+    const [row, acts] = sensRow([T(SENS_TYPE[c.type] || c.type), shown, ...(c.value ? sensVals(c.value) : ["—"]),
       c.last_seen_s === null ? "—" : c.last_seen_s + " s"].join(" · "));
     const ren = acts.appendChild(satBtn(T("Rename"))), rm = acts.appendChild(satBtn(T("Remove")));
     ren.onclick = () => {
-      const n = sensName(c.alias, "");
-      satAsk(acts, [n], T("Save"), "primary", () => { const a = sensAlias(n, true); if (a) return sensPost({ id: c.id, alias: a }); }, "sens-msg");
+      const n = sensName(c.alias, ""), d = sensDisplayField(c.name || "");
+      satAsk(acts, [n, d], T("Save"), "primary", () => {
+        const a = sensAlias(n, true), nm = a ? sensDisplay(d) : null;
+        if (!a || nm === null) return;
+        /** @type {Record<string, string|number>} */
+        const o = { id: c.id, alias: a };
+        if (nm !== (c.name || "")) o.name = nm;
+        return sensPost(o);
+      }, "sens-msg");
     };
-    rm.onclick = () => satAsk(acts, [h("span", null, tf("Remove {alias}?", { alias: c.alias }))], T("Remove"), "danger",
+    rm.onclick = () => satAsk(acts, [h("span", null, tf("Remove {alias}?", { alias: shown }))], T("Remove"), "danger",
       () => sensPost({ remove: c.id }), "sens-msg");
     cfg.appendChild(row);
   }
@@ -3763,16 +3791,17 @@ function satRenderSens(s) {
     // for a key type; then Add posts
     acts.appendChild(satBtn(T("Add"), "primary")).onclick = () => {
       const need = s.configured.some((c) => c.type === r.type);
-      const n = sensName("", need ? T("Name (a–z, 0–9, -, _)") : r.type), nodes = [n];
+      const n = sensName("", need ? T("Name (a–z, 0–9, -, _)") : r.type), d = sensDisplayField(""), nodes = [n, d];
       const k = r.type.startsWith("victron") ? h("input", { type: "text", autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false",
         placeholder: T("Encryption key (32 hex digits)"), "aria-label": T("Encryption key (32 hex digits)") }) : null;
       if (k) nodes.push(k);
       satAsk(acts, nodes, T("Add"), "primary", () => {
-        const a = sensAlias(n, need);
-        if (a === null) return;
+        const a = sensAlias(n, need), nm = a === null ? null : sensDisplay(d);
+        if (a === null || nm === null) return;
         /** @type {Record<string, string|number>} */
         const o = { add: r.id };
         if (a) o.alias = a;
+        if (nm) o.name = nm;
         if (k) o.key = k.value.trim();
         return sensPost(o);
       }, "sens-msg");
@@ -3914,7 +3943,7 @@ function houseLoad(s) {
  */
 function lowSensorBatteries() {
   const low = extEntries("govee").filter(([, e]) => typeof e.battery === "number" && e.battery < LOW_SENSOR_BATTERY)
-    .map(([alias, e]) => `${cap(alias)} ${e.battery} %`
+    .map(([alias, e]) => `${extName(alias, e)} ${e.battery} %`
       + (extStale(e) ? ` 🕒 ${agoText(ageNow(/** @type {number|null} */ (e.age_s)))}` : ""));
   return low.length ? tf("⚠ Sensor battery low: {list}", { list: low.join(", ") }) : null;
 }
@@ -3926,7 +3955,7 @@ function extEntries(type) {
 
 /**
  * A screen's readouts with each `{ ext: type }` marker expanded into its type's rows per entry; the
- * label leads with the entry's alias, the name the owner gave the device in Satellite settings › Sensors ("Innen
+ * label leads with the entry's display name, else its alias, the names the owner gave the device in Satellite settings › Sensors ("Innen
  * Temperature", "Dach Solar power"; owner decision 2026-10-15: the sensors broadcast no usable name);
  * an old reading keeps its value and adds "🕒 <ago>" (never colour alone). The one entry of its type
  * still on the firmware's default alias (its type id) drops it ("Battery sensor", not "Battery-sense Battery
@@ -3941,9 +3970,9 @@ function expandReadouts(readouts, s) {
     if (!("ext" in r)) return [r];
     const entries = extEntries(r.ext), rows = EXT_TYPES[r.ext].rows;
     return entries.flatMap(([alias, e]) => {
-      const bare = entries.length === 1 && alias === r.ext && !rows.some(([l]) => own.has(l));
+      const bare = entries.length === 1 && alias === r.ext && !e.name && !rows.some(([l]) => own.has(l));
       return rows.map(([label, get]) => ({
-        label: (bare ? "" : cap(alias) + " ") + t(label),
+        label: (bare ? "" : extName(alias, e) + " ") + t(label),
         get: () => get(e) + (extStale(e) ? ` 🕒 ${agoText(ageNow(/** @type {number|null} */ (e.age_s)))}` : ""),
       }));
     });
@@ -3969,7 +3998,7 @@ function sensorValues(r) {
     if (!unit) parts.push(typeof v === "number" ? /** @type {string} */ (t(CHARGE_STATES[v] || String(v))) : "—");
     else parts.push((prefix || "") + fix(v, digits) + " " + unit);
   }
-  const known = new Set(["type", "age_s", "error_code", ...SENSOR_FIELDS.map((f) => f[0])]);
+  const known = new Set(["type", "name", "age_s", "error_code", ...SENSOR_FIELDS.map((f) => f[0])]);
   for (const [k, v] of Object.entries(r)) if (!known.has(k)) parts.push(`${k} ${v ?? "—"}`);
   if (r.error_code) parts.push(tf("error {n}", { n: r.error_code }));
   return parts.join(" · ");
@@ -3989,7 +4018,7 @@ function renderSensors() {
     row.className = "row sensor" + (stale || (REMOTE && hubStale("ext." + alias)) ? " stale" : "");   // hub.js: WiFi-only
     const lbl = document.createElement("span"); lbl.className = "lbl";
     const name = document.createElement("span"); name.className = "sname";
-    name.textContent = alias;   // the name the owner gave the device: this UI knows no better one
+    name.textContent = typeof r.name === "string" && r.name ? r.name : alias;   // the name the owner gave the device
     lbl.appendChild(name);
     const sv = document.createElement("span"); sv.className = "sv"; sv.textContent = sensorValues(r);
     lbl.appendChild(sv);
@@ -4814,7 +4843,7 @@ function thermoWaitText(s) {
 /** The confirmation asked at every AUTO start: the day run, or the night's step at the panel.
  * @param {Thermo} th @returns {string} */
 function thermoConfirmText(th) {
-  const v = { target: (th.target / 100).toFixed(1), alias: th.ref || t("none"), min: th.runtime_min };
+  const v = { target: (th.target / 100).toFixed(1), alias: th.ref ? extName(th.ref, (STATE.ext || {})[th.ref], String) : t("none"), min: th.runtime_min };
   const ah = /** @type {FnState} */ (STATE.airheater || {});
   // Dauerbetrieb already on: AUTO takes it over, and it has no run time
   if (th.status.heater === "CONTINUOUS" || ah.permanent)
@@ -4862,7 +4891,7 @@ function thermoEl(cls, text, tag = "span") {
   return e;
 }
 
-/** One selectable thermometer: alias · °C · age; a stale reading is amber (with 🕒) and cannot be picked.
+/** One selectable thermometer: its name · °C · age; a stale reading is amber (with 🕒) and cannot be picked.
  * @param {string} group @param {string} alias @param {SensorReading|null} e @param {boolean} on @param {(alias: string|null) => void} pick */
 function thermoRadio(group, alias, e, on, pick) {
   const lab = document.createElement("label");
@@ -4873,7 +4902,7 @@ function thermoRadio(group, alias, e, on, pick) {
   inp.disabled = readOnly() || stale;
   inp.onchange = () => pick(e ? alias : null);
   lab.appendChild(inp);
-  lab.appendChild(thermoEl("lbl", e ? alias : /** @type {string} */ (t("none"))));
+  lab.appendChild(thermoEl("lbl", e ? extName(alias, e, String) : /** @type {string} */ (t("none"))));
   if (e) {
     if (stale) lab.classList.add("stale");
     lab.appendChild(thermoEl("sval", `${fix(e.temp_c, 1, " °C")} · ${stale ? "🕒 " : ""}${agoText(/** @type {number|null} */ (ageNow(/** @type {number|null} */ (e.age_s))))}`));

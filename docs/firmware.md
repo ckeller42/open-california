@@ -877,8 +877,8 @@ replies for a client that sends `Accept-Encoding: gzip` (`Vary: Accept-Encoding`
 | `POST /api/ux` | The web UI's usage beacon (`R_UX_TELEMETRY`, [UX telemetry](#ux-telemetry-r_ux_telemetry)): calictl's `web.ux_batch` shape and rules. Station mode only (403 `setup_mode`), body > 2048 B 413 (the core's 2 KB request buffer answers most of those first); "Send usage data" off -> 204, nothing recorded; not exactly the shape -> 400 `{"error":"bad_ux"}` (calictl's body); else one SD record per event and 204. Content-Type is not checked (a beacon string is text/plain). |
 | `POST /api/ux_setting` | `{"enabled":<bool>}` (exactly that object): Satellite settings' "Send usage data" switch -> kv `ux_on` -> 200 `{"ok":true,"ux":<bool>}`. Station mode only (403 `setup_mode`), 400 `bad_json`, 500 `store`. |
 | `POST /api/experimental` | `{"sensors":<bool>}` or `{"lora":<bool>}` (exactly one of the two per body): Satellite settings' "Sensors" switch (`R_FW_EXPERIMENTAL`) -> kv `exp_sensors` -> 200 `{"ok":true,"sensors":<bool>}`, or Satellite settings' "LoRa" switch (`R_FW_LORA`; off by default, only for a satellite with a RAK3172) -> kv `exp_lora` -> 200 `{"ok":true,"lora":<bool>}`; applied at once, no reboot; `LOG exp: sensors on\|off` / `LOG exp: lora on\|off`. Station mode only (403 `setup_mode`), 400 `bad_json` (also both keys at once), 500 `store`. |
-| `GET /api/sensors` | `R_FW_SENSORS` ([External sensors](#external-sensors-r_fw_sensors)), every WiFi mode: 200 `{"configured":[{id,type,alias,last_seen_s,value,has_key}],"seen":[{id,type,model,rssi}],"scan":"ok"\|"paused"}` (`value` = the fields object while the last reading is < 10 min old, else `null`; `last_seen_s` `null` before the first reading) and a kick (a window soon). 404 `{"ok":false,"error":"disabled"}` while `exp_sensors` is off. |
-| `POST /api/sensors` | Exactly one of `{"add":<id>,"alias"?:"…","key"?:"<32 hex>"}`, `{"remove":<id>}`, `{"id":<id>,"alias":"…"}` (rename) — keys in any order, each once, ids 0–65535 -> 200 the `GET` body. 400 `bad_json` (not one of those shapes), `bad_alias` (not `[a-z0-9_-]{1,16}`, taken, or omitted for a type already configured), `bad_key` (not 32 hex digits), `key_mismatch`, `unknown_id` (not seen in the last 10 min for `add`; not configured for `remove`/rename), `full` (16); 500 `store`. Every WiFi mode (the setup hotspot too); 404 `disabled` while the flag is off. |
+| `GET /api/sensors` | `R_FW_SENSORS` ([External sensors](#external-sensors-r_fw_sensors)), every WiFi mode: 200 `{"configured":[{id,type,alias,name,last_seen_s,value,has_key}],"seen":[{id,type,model,rssi}],"scan":"ok"\|"paused"}` (`value` = the fields object while the last reading is < 10 min old, else `null`; `last_seen_s` `null` before the first reading; `name` the display name, `""` when none is set) and a kick (a window soon). 404 `{"ok":false,"error":"disabled"}` while `exp_sensors` is off. |
+| `POST /api/sensors` | Exactly one of `{"add":<id>,"alias"?:"…","key"?:"<32 hex>","name"?:"…"}`, `{"remove":<id>}`, `{"id":<id>,"alias"?:"…","name"?:"…"}` (rename: the alias, the display name or both; `"name":""` clears it) — keys in any order, each once, ids 0–65535 -> 200 the `GET` body. 400 `bad_json` (not one of those shapes), `bad_alias` (not `[a-z0-9_-]{1,16}`, taken, or omitted for a type already configured), `bad_name` (the display name is over 24 bytes, not UTF-8, or has a control character; nothing is changed), `bad_key` (not 32 hex digits), `key_mismatch`, `unknown_id` (not seen in the last 10 min for `add`; not configured for `remove`/rename), `full` (16); 500 `store`. Every WiFi mode (the setup hotspot too); 404 `disabled` while the flag is off. |
 | `POST /api/lora` | `{"forget":true,"confirm":true}` (exactly these two keys, in any order; no other body, no key upload: keys come by QR and downlink): Satellite settings' "Forget LoRa" (`R_FW_LORA_SETUP`) -> `cali_lora_forget()` switches `exp_lora` off, then erases `lora_dev`, `lora_tk`, `lora_ttn` and `lora_keys` -> 200 `{"ok":true}`; `device.lora` is gone from the next `GET /api/state`. 400 `confirm_required` (`confirm` missing or false), 400 `bad_json` (any other shape, also `forget` false), 403 `setup_mode` (station mode only), 404 `disabled` while `exp_lora` is off, 500 `store`. |
 | `GET /api/ble` | 200 the `device.ble` object `{"mode","probing","exp","idle_min","rest_poll_min","unit_adv_seen_ms_ago"}` (`R_FW_BLE_EXP`, `R_FW_BLE_IDLE`, `R_FW_BLE_REST`, [BLE modes](#ble-modes-r_fw_ble_mode)). |
 | `POST /api/ble` | any of `{"mode":"hold"\|"quiet"\|"off"}`, `{"probe":true}`, `{"exp_min":1..720,"from"?:0..23,"to"?:0..23}` (the night experiment; window default 22-06 Berlin time), `{"exp_min":0}` (stop it, back to `hold`), `{"idle_min":0..60}` (the idle policy, stored in NVS: `R_FW_BLE_IDLE`), `{"warm_ms":0..5000}` (the read pass's heartbeat warm-up, not stored: `R_FW_BLE_WARM`), `{"rest_poll_min":0..240}` (the power-save rest's probe interval, stored in NVS: `R_FW_BLE_REST`), `{"connect":true}` (leave the rest and reconnect after the 7 s cooldown: `R_FW_BLE_REST`); keys combinable, each once -> 200 the new `device.ble`. Station mode only (403 `setup_mode`), 400 `bad_json` (an unknown or repeated key, a wrong type, none of `mode`/`probe`/`exp_min`/`idle_min`/`warm_ms`/`rest_poll_min`/`connect`), 400 `bad_value` (another mode, a number out of range), 409 `no_time` (`exp_min` without a wall clock: no SNTP and no unit clock; nothing applied), 409 `busy` (a probe already runs or no bond), 409 `not_paired` (`connect` without a bond), 500 `store` (`idle_min` or `rest_poll_min` not stored). |
@@ -2895,6 +2895,7 @@ Restored onto the same board (after a wipe or a reflash), the file also keeps th
 | `hub_key` | The hub data key (AES-128) | 16 B |
 | `lora_cmd_ctr` | The last accepted LoRa command counter (sealed with `hub_key`) | 2 B |
 | `sens_list` | The external sensors: type, address, key, alias | this build's size, at most 16 entries, every type known to this build, no alias twice |
+| `sens_names` | The external sensors' display names, each with its sensor's address | 16 × 31 B (`addr[6]`, `name[25]`), every name NUL-terminated, at most 24 bytes of UTF-8 without a control character |
 | `th_cfg` | The thermostat settings | the current or an older version the loader converts, every value in range |
 | `th_on`, `pw_ign`, `exp_sensors`, `exp_lora`, `ux_on`, `ac_on`, `ota_channel`, `disp_auto`, `disp_prox`, `disp_motion` | Switches | 1 B, 0 or 1 |
 | `ph_min`, `ph_soc` | Pi halt timer, battery guard | 2 B LE 0–1440 / 1 B 0–100 |
@@ -3360,10 +3361,24 @@ to the sensors and never to the pairing SM or the session.
   Alias `[a-z0-9_-]{1,16}`, unique; omitted = the type's id as its alias, refused when that type is
   already configured. A key type needs 32 hex digits whose first byte matches the advert's
   check byte.
+- **Display name:** the alias is the machine id (the `ext` key, the thermostat's reference, the SD
+  record's `dev`, the Pi's tag). A sensor can also have a display name for people, such as
+  "Kühlschrank", with umlauts and spaces. It is at most 24 bytes of UTF-8 (`CALI_SENS_NAME_MAX`:
+  24 ASCII letters or 12 umlauts), well-formed (no overlong form, no surrogate) and without a
+  control character (C0, DEL, C1). `cali_sensors_name_ok` checks it on every `POST /api/sensors` and
+  on every restore. The names are in a record of their own, NVS `sens_names` (16 × `{addr[6], name[25]}`),
+  so `sens_list` keeps its size: a list stored by an older build, an older backup and a rolled-back
+  update still load. A name labels only the configured sensor with its address. A names record that
+  does not fit the list (a restore of an older backup that replaced the list, a failed write after a
+  remove) therefore never names another sensor; that sensor shows its alias. The
+  shared UI shows the display name wherever it showed the alias (the screens' sensor rows, the
+  Sensors card, the low-battery warning, the thermostat's thermometers, the Sensors box) and falls
+  back to the alias without one. The ESP's own display shows no external sensor, so it needs no
+  name.
 - **Readings:** per configured sensor the last decode and its age. An advert that matches a configured
   sensor (type, address type and address) updates its reading at once. These places show it:
-  - `/api/state` `ext.<alias>` (`{"type", fields…, "age_s"}`: `type` first, the type's id from the
-    table above; `null`s before the first reading; `age_s` = seconds since the last advert). The
+  - `/api/state` `ext.<alias>` (`{"type", "name"?, fields…, "age_s"}`: `type` first, the type's id from the
+    table above; `name` the display name, only when one is set; `null`s before the first reading; `age_s` = seconds since the last advert). The
     key `ext` exists only while the switch is on.
   - The SD log: one `ext` record `{"ev":"ext","dev":"<alias>","type":"<id>",fields…}` per sensor, at
     most once a minute (`R_FW_DIAG_LOG`). A field that is not available is left out.

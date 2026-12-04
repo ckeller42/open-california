@@ -388,3 +388,104 @@ def test_sensors_centi_rejects_non_finite_and_clamps(cli, tmp_path):
                               "centi -0.125"])  # fmt: skip
     assert out == ["CENTI -1", "CENTI -1", "CENTI -1", "CENTI 0 2000000000", "CENTI 0 -2000000000",
                    "CENTI 0 2396", "CENTI 0 -13"]  # fmt: skip
+
+
+def _hx(s):
+    """A name as the CLI's hex token ("=" = the empty name)."""
+    return s.encode().hex() or "="
+
+
+def test_display_name_add_rename_persist_and_show(cli, tmp_path):
+    """A sensor's display name (UTF-8, spaces, umlauts) beside its alias: set on add or later, shown in
+    ``/api/sensors`` (always, "" unset) and ``/api/state`` ``ext.<alias>`` (only when set), kept over a
+    reboot, cleared by "", and moved with its sensor when another one is removed. The SD ext record
+    keeps the alias only.
+
+    .. test:: Sensor display name: set, show, persist, clear, follow its sensor
+       :id: T_FW_SENSORS_NAME
+       :links: R_FW_SENSORS
+    """
+    a1 = f"adv A4:C1:38:00:00:01 1 -60 GVH5075_0001 {GOVEE_H5075}"
+    a2 = f"adv A4:C1:38:00:00:02 1 -70 GVH5074_0002 {GOVEE_H5074}"
+    out = run(cli, tmp_path, ["init", a1, a2, "api 1000"])
+    ids = [s["id"] for s in json.loads(out[-1][4:])["seen"]]
+    out = run(cli, tmp_path, ["init", a1, a2, f"add {ids[0]} innen - {_hx('Innen')}",
+                              f"add {ids[1]} kuehlschrank - {_hx('Kühlschrank')}", a2, "state 0"])  # fmt: skip
+    assert [int(x.split()[1]) for x in out if x.startswith("OK ")][3:5] == [0, 0]
+    ext = json.loads(out[-1][4:])
+    assert ext["kuehlschrank"]["name"] == "Kühlschrank" and list(ext["kuehlschrank"])[:2] == ["type", "name"]
+    assert any(x.startswith('REC "ev":"ext","dev":"kuehlschrank","type":"govee",') for x in out)
+    assert not any("Kühlschrank" in x for x in out if x.startswith("REC "))
+    # a new boot: both names back; rename one, clear the other
+    out = run(cli, tmp_path, ["init", "api 0", f"name {ids[1]} {_hx('Kühlschrank hinten')}", f"name {ids[0]} =",
+                              "name 2 =", "state 0", "api 0"])  # fmt: skip
+    assert [c["name"] for c in json.loads(out[1][4:])["configured"]] == ["Innen", "Kühlschrank"]
+    assert [x for x in out if x.startswith("OK ")][1:] == ["OK 0", "OK 0", "OK -4"]
+    assert "name" not in json.loads(out[-2][4:])["innen"]  # cleared: ext carries no name
+    assert [c["name"] for c in json.loads(out[-1][4:])["configured"]] == ["", "Kühlschrank hinten"]
+    # removing the first sensor moves the second one's name with it (also over a reboot)
+    run(cli, tmp_path, ["init", f"remove {ids[0]}"])
+    out = run(cli, tmp_path, ["init", "api 0"])
+    assert [(c["alias"], c["name"]) for c in json.loads(out[-1][4:])["configured"]] == [
+        ("kuehlschrank", "Kühlschrank hinten")
+    ]
+
+
+@pytest.mark.parametrize(
+    "name,ok",
+    [
+        ("", True),
+        ("Kühlschrank", True),
+        ("Ä" * 12, True),  # 24 bytes: the limit
+        ("x" * 24, True),
+        ("x" * 25, False),
+        ("Ä" * 12 + "x", False),  # 25 bytes
+        ("Küche 🧊", True),  # a 4-byte sequence
+        (b"\xc3".decode("latin-1"), False),  # a cut sequence (raw byte below)
+        ("tab\there", False),
+        ("del\x7f", False),
+        ("c1\u0085", False),  # a C1 control (NEL)
+    ],
+)
+def test_display_name_check(cli, tmp_path, name, ok):
+    """cali_sensors_name_ok: at most 24 bytes of well-formed UTF-8 without a control character.
+
+    .. test:: Sensor display name check (UTF-8, length, control characters)
+       :id: T_FW_SENSORS_NAME_CHECK
+       :links: R_FW_SENSORS
+    """
+    raw = name.encode("latin-1") if name == "\xc3" else name.encode()
+    out = run(cli, tmp_path, [f"nameok {raw.hex() or '='}"])
+    assert out == ["NAMEOK %d" % (0 if ok else -7)]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"\xc0\x80", b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\x80", b"a\xe2\x82", b"\xff"],
+)
+def test_display_name_check_refuses_malformed_utf8(cli, tmp_path, raw):
+    """Overlong forms, surrogates, code points above U+10FFFF, a lone continuation byte, a cut sequence.
+
+    .. test:: Sensor display name check refuses malformed UTF-8
+       :id: T_FW_SENSORS_NAME_UTF8
+       :links: R_FW_SENSORS
+    """
+    assert run(cli, tmp_path, [f"nameok {raw.hex()}"]) == ["NAMEOK -7"]
+
+
+def test_display_name_refused_on_add_and_rename(cli, tmp_path):
+    """A bad name on add adds nothing; a bad name on rename keeps the old one.
+
+    .. test:: A refused display name changes nothing, on add and on rename
+       :id: T_FW_SENSORS_NAME_REFUSED
+       :links: R_FW_SENSORS
+    """
+    a2 = f"adv A4:C1:38:00:00:02 1 -70 GVH5074_0002 {GOVEE_H5074}"
+    out = run(cli, tmp_path, ["init", a2, "api 1000"])
+    sid = json.loads(out[-1][4:])["seen"][0]["id"]
+    out = run(cli, tmp_path, ["init", a2, f"add {sid} - - {'x' * 25}".replace("x" * 25, ("x" * 25).encode().hex()),
+                              "api 1000", f"add {sid} - - {_hx('Bad')}", f"name {sid} 0a", "api 1000"])  # fmt: skip
+    rcs = [int(x.split()[1]) for x in out if x.startswith("OK ")][2:]
+    assert rcs == [-7, 0, -7]
+    assert json.loads(out[3][4:])["configured"] == []
+    assert [c["name"] for c in json.loads(out[-1][4:])["configured"]] == ["Bad"]

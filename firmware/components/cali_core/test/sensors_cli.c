@@ -4,8 +4,10 @@
  *   init                                     cali_sensors_init()
  *   now <ms>                                 the clock adv uses (starts at 0)
  *   adv <addr> <addr_type> <rssi> <name> <mfg hex>   a CALI_TEV_ADV at the clock
- *   add <id> <alias|-> <keyhex|->            cali_sensors_add ("-" = NULL) at the clock
+ *   add <id> <alias|-> <keyhex|-> [namehex]  cali_sensors_add ("-" = NULL; no name = NULL) at the clock
  *   remove <id> | rename <id> <alias>
+ *   name <id> <namehex|=>                    cali_sensors_set_name ("=" = "")
+ *   nameok <namehex|=>                       "NAMEOK <rc>" (cali_sensors_name_ok)
  *   kick                                     cali_sensors_kick()
  *   busy 0|1                                 1: the fake transport refuses windows (prints nothing)
  *   tick <now_ms> <enabled> <pairing>        cali_sensors_tick on a fake transport: "WINDOW <ms>" per window
@@ -54,6 +56,15 @@ static void print_json(const char *prefix, void (*fn)(cali_json_t *, uint64_t), 
     else printf("%s%s\n", prefix, buf);
 }
 
+/* A hex token as a NUL-terminated string in out[64] ("=" = ""). */
+static const char *unhex(const char *hex, char out[64]) {
+    size_t n = 0;
+    if (strcmp(hex, "=") != 0)
+        while (n < 63 && hex[2 * n] && sscanf(hex + 2 * n, "%2hhx", (unsigned char *)&out[n]) == 1) n++;
+    out[n] = 0;
+    return out;
+}
+
 int main(int argc, char **argv) {
     static cali_transport_t t;
     char line[512];
@@ -91,9 +102,16 @@ int main(int argc, char **argv) {
             e.len = len;
             cali_sensors_on_adv(&e, now);
             printf("OK 0\n");
-        } else if (!strcmp(cmd, "add") && n == 4) {
+        } else if (!strcmp(cmd, "add") && (n == 4 || n == 5)) {
+            char nm[64];
             printf("OK %d\n", cali_sensors_add((uint16_t)atoi(a[0]), strcmp(a[1], "-") ? a[1] : NULL,
-                                               strcmp(a[2], "-") ? a[2] : NULL, now));
+                                               strcmp(a[2], "-") ? a[2] : NULL, n == 5 ? unhex(a[3], nm) : NULL, now));
+        } else if (!strcmp(cmd, "name") && n == 3) {
+            char nm[64];
+            printf("OK %d\n", cali_sensors_set_name((uint16_t)atoi(a[0]), unhex(a[1], nm)));
+        } else if (!strcmp(cmd, "nameok") && n == 2) {
+            char nm[64];
+            printf("NAMEOK %d\n", cali_sensors_name_ok(unhex(a[0], nm)));
         } else if (!strcmp(cmd, "remove") && n == 2) {
             printf("OK %d\n", cali_sensors_remove((uint16_t)atoi(a[0])));
         } else if (!strcmp(cmd, "rename") && n == 3) {

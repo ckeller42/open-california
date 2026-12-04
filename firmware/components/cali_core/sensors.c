@@ -19,6 +19,7 @@ static const char HEXDIGITS[] = "0123456789abcdefABCDEF";
 #define SENS_REC_MIN_MS 60000u
 #define SENS_OFFLINE_S 600 /* seen rows and "value" age past this: dropped / null */
 #define SENS_LIST_KEY "sens_list"
+#define SENS_NAMES_KEY "sens_names"
 
 typedef struct {
     const char *id;
@@ -173,6 +174,13 @@ typedef struct { uint8_t type, addr_type, addr[6], key[16]; char alias[17]; } se
 typedef struct { uint8_t n; sens_cfg_t e[SENS_MAX]; } sens_list_t;                         /* the sens_list blob */
 
 static sens_list_t s_cfg;
+/* The display names, index for index with s_cfg.e ("" = none). NVS keeps them in a record of their own,
+ * sens_names, so sens_list keeps its size and an older build, an older backup and a rolled-back OTA still
+ * load it. Each stored name carries its sensor's address and is matched by it on load: a names record that
+ * does not fit the list (a restore that replaced the list, a failed write after a remove) names no other sensor. */
+static char s_name[SENS_MAX][CALI_SENS_NAME_MAX + 1];
+typedef struct { uint8_t addr[6]; char name[CALI_SENS_NAME_MAX + 1]; } sens_name_rec_t;   /* = one NVS slot */
+static sens_name_rec_t s_name_rec[SENS_MAX];                                               /* the sens_names blob */
 static struct {
     cali_sensor_reading_t r;   /* r.n == 0: no reading yet */
     uint64_t next_rec_ms;      /* the next ext record is due at */
@@ -237,6 +245,44 @@ static int alias_ok(const char *alias, int self) {
 
 /* The list -> NVS, whole. */
 static int store(void) { return cali_kv_set(SENS_LIST_KEY, &s_cfg, sizeof s_cfg) == 0 ? 0 : CALI_SENS_E_STORE; }
+/* The names -> NVS, whole: slot i = entry i's address and name; slots past the list are zero. `n` entries. */
+static int store_names_n(int n) {
+    memset(s_name_rec, 0, sizeof s_name_rec);
+    for (int i = 0; i < n; i++) {
+        memcpy(s_name_rec[i].addr, s_cfg.e[i].addr, 6);
+        memcpy(s_name_rec[i].name, s_name[i], sizeof s_name_rec[i].name);
+    }
+    return cali_kv_set(SENS_NAMES_KEY, s_name_rec, sizeof s_name_rec) == 0 ? 0 : CALI_SENS_E_STORE;
+}
+static int store_names(void) { return store_names_n(s_cfg.n); }
+
+int cali_sensors_name_ok(const char *s) {
+    static const uint32_t MIN[] = {0, 0x80, 0x800, 0x10000};   /* the smallest code point per continuation count */
+    const unsigned char *p = (const unsigned char *)s;
+    size_t n = strlen(s);
+    if (n > CALI_SENS_NAME_MAX) return CALI_SENS_E_NAME;
+    for (size_t i = 0; i < n;) {
+        unsigned c = p[i], k = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 9;
+        uint32_t cp = k == 0 ? c : c & (0x3Fu >> k);
+        if (k > 3 || (k && i + k >= n)) return CALI_SENS_E_NAME;   /* a stray continuation byte, 0xF8.., or cut */
+        for (unsigned m = 1; m <= k; m++) {
+            if ((p[i + m] & 0xC0) != 0x80) return CALI_SENS_E_NAME;
+            cp = cp << 6 | (p[i + m] & 0x3Fu);
+        }
+        if (cp < MIN[k] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return CALI_SENS_E_NAME;   /* overlong, too big, surrogate */
+        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) return CALI_SENS_E_NAME;   /* C0, DEL, C1 */
+        i += k + 1;
+    }
+    return 0;
+}
+
+int cali_sensors_names_ok(const void *raw, size_t n) {
+    const sens_name_rec_t *r = raw;
+    if (n != sizeof s_name_rec) return 0;
+    for (int i = 0; i < SENS_MAX; i++)
+        if (memchr(r[i].name, 0, sizeof r[i].name) == NULL || cali_sensors_name_ok(r[i].name) != 0) return 0;
+    return 1;
+}
 
 int cali_sensors_blob_ok(const void *raw, size_t n) { return n == sizeof s_cfg && ((const sens_list_t *)raw)->n <= SENS_MAX; }
 
@@ -251,16 +297,28 @@ int cali_sensors_restore_ok(const void *raw, size_t n) {
     return 1;
 }
 
-/* NVS -> the list; missing or damaged = empty. */
+/* NVS -> the list and its names; missing or damaged = empty (a damaged name alone: no name). */
 static void load(void) {
     size_t n = sizeof s_cfg;
     if (cali_kv_get(SENS_LIST_KEY, &s_cfg, &n) != CALI_KV_OK || !cali_sensors_blob_ok(&s_cfg, n))
         memset(&s_cfg, 0, sizeof s_cfg);
+    n = sizeof s_name_rec;
+    if (cali_kv_get(SENS_NAMES_KEY, s_name_rec, &n) != CALI_KV_OK || n != sizeof s_name_rec)
+        memset(s_name_rec, 0, sizeof s_name_rec);
+    memset(s_name, 0, sizeof s_name);
     int k = 0;   /* ponytail: a type this build lacks (a rolled-back OTA) is dropped, and lost on the next edit */
     for (int i = 0; i < s_cfg.n; i++) {
         if (s_cfg.e[i].type >= NTYPES) continue;
         s_cfg.e[k] = s_cfg.e[i];
-        s_cfg.e[k++].alias[16] = 0;   /* NUL-terminated, whatever NVS held */
+        s_cfg.e[k].alias[16] = 0;   /* NUL-terminated, whatever NVS held */
+        for (int m = 0; m < SENS_MAX; m++) {   /* the name stored with this address, if any */
+            sens_name_rec_t *r = &s_name_rec[m];
+            if (memcmp(r->addr, s_cfg.e[k].addr, 6) != 0 || !r->name[0]) continue;
+            r->name[CALI_SENS_NAME_MAX] = 0;
+            if (cali_sensors_name_ok(r->name) == 0) memcpy(s_name[k], r->name, sizeof s_name[k]);
+            break;
+        }
+        k++;
     }
     s_cfg.n = (uint8_t)k;
     memset(s_val, 0, sizeof s_val);
@@ -355,6 +413,10 @@ void cali_sensors_state_json(cali_json_t *j, uint64_t now_ms) {
         cali_json_obj_begin(j);
         cali_json_key(j, "type");   /* first: the UI places a reading by its type, not its alias */
         cali_json_str(j, TYPES[s_cfg.e[i].type].id);
+        if (s_name[i][0]) {   /* the display name, only when one is set */
+            cali_json_key(j, "name");
+            cali_json_str(j, s_name[i]);
+        }
         fields_json(j, &TYPES[s_cfg.e[i].type], &s_val[i].r);
         cali_json_key(j, "age_s");
         if (s_val[i].r.n) cali_json_int(j, (long long)((now_ms - s_val[i].r.at_ms) / 1000u));
@@ -377,6 +439,8 @@ void cali_sensors_api_json(cali_json_t *j, uint64_t now_ms) {
         cali_json_str(j, TYPES[c->type].id);
         cali_json_key(j, "alias");
         cali_json_str(j, c->alias);
+        cali_json_key(j, "name");
+        cali_json_str(j, s_name[i]);
         cali_json_key(j, "last_seen_s");
         if (have) cali_json_int(j, (long long)age_s);
         else cali_json_null(j);
@@ -426,7 +490,7 @@ void cali_sensors_api_json(cali_json_t *j, uint64_t now_ms) {
     cali_json_str(j, cali_sensors_scan_state());
 }
 
-int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, uint64_t now_ms) {
+int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, const char *name, uint64_t now_ms) {
     int row = -1;   /* a row past the offline age is hidden from the API, so it is unknown here too */
     for (int i = 0; i < SENS_MAX && row < 0; i++)
         if (s_seen[i].id && s_seen[i].id == id && now_ms - s_seen[i].at_ms < SENS_OFFLINE_S * 1000u) row = i;
@@ -438,6 +502,7 @@ int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, uint64
         alias = t->id;   /* the type id is a valid alias */
     }
     if (alias_ok(alias, -1) != 0) return CALI_SENS_E_ALIAS;
+    if (name && cali_sensors_name_ok(name) != 0) return CALI_SENS_E_NAME;
     sens_cfg_t c;
     memset(&c, 0, sizeof c);
     if (t->needs_key || key_hex) {   /* a key given is 32 hex digits for any type */
@@ -463,10 +528,19 @@ int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, uint64
     c.addr_type = s_seen[row].addr_type;
     memcpy(c.addr, s_seen[row].addr, 6);
     strcpy(c.alias, alias);   /* alias_ok: <= 16 */
-    s_cfg.e[s_cfg.n++] = c;
+    s_cfg.e[s_cfg.n] = c;      /* s_cfg.n < SENS_MAX: checked above */
     memset(&c, 0, sizeof c);   /* no key copy left on the stack */
+    snprintf(s_name[s_cfg.n], sizeof s_name[0], "%s", name ? name : "");
+    /* the name first: keyed by its address, it labels no other sensor if the list write then fails */
+    if (store_names_n(s_cfg.n + 1) != 0) {
+        memset(&s_cfg.e[s_cfg.n], 0, sizeof s_cfg.e[0]);
+        s_name[s_cfg.n][0] = 0;
+        return CALI_SENS_E_STORE;
+    }
+    s_cfg.n++;
     if (store() != 0) {
         memset(&s_cfg.e[--s_cfg.n], 0, sizeof s_cfg.e[0]);
+        s_name[s_cfg.n][0] = 0;
         return CALI_SENS_E_STORE;
     }
     memset(&s_val[s_cfg.n - 1], 0, sizeof s_val[0]);
@@ -480,12 +554,15 @@ int cali_sensors_remove(uint16_t id) {
     s_cfg.n--;
     memmove(&s_cfg.e[i], &s_cfg.e[i + 1], (size_t)(s_cfg.n - i) * sizeof s_cfg.e[0]);
     memmove(&s_val[i], &s_val[i + 1], (size_t)(s_cfg.n - i) * sizeof s_val[0]);
+    memmove(s_name[i], s_name[i + 1], (size_t)(s_cfg.n - i) * sizeof s_name[0]);
     memset(&s_cfg.e[s_cfg.n], 0, sizeof s_cfg.e[0]);
+    memset(s_name[s_cfg.n], 0, sizeof s_name[0]);
     if (store() != 0) {   /* back to what NVS holds (readings restart) */
         load();
         return CALI_SENS_E_STORE;
     }
-    return 0;
+    /* a failed names write leaves the removed sensor's slot in NVS: keyed by its address, it names no other one */
+    return store_names();
 }
 
 int cali_sensors_rename(uint16_t id, const char *alias) {
@@ -497,6 +574,20 @@ int cali_sensors_rename(uint16_t id, const char *alias) {
     strcpy(s_cfg.e[i].alias, alias);
     if (store() != 0) {
         memcpy(s_cfg.e[i].alias, old, sizeof old);
+        return CALI_SENS_E_STORE;
+    }
+    return 0;
+}
+
+int cali_sensors_set_name(uint16_t id, const char *name) {
+    char old[CALI_SENS_NAME_MAX + 1];
+    int i = cfg_by_id(id);
+    if (i < 0) return CALI_SENS_E_UNKNOWN;
+    if (!name || cali_sensors_name_ok(name) != 0) return CALI_SENS_E_NAME;
+    memcpy(old, s_name[i], sizeof old);
+    snprintf(s_name[i], sizeof s_name[i], "%s", name);
+    if (store_names() != 0) {
+        memcpy(s_name[i], old, sizeof old);
         return CALI_SENS_E_STORE;
     }
     return 0;

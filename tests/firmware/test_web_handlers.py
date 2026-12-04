@@ -2532,13 +2532,77 @@ def test_sensors_get_seen_add_remove_roundtrip(web_cli):
     c = rs[0].json()["configured"]
     assert set(c[0]) == SENSOR_CFG_KEYS and set(json.loads(rs[1].body)) == STATE_KEYS | {"ext"}
     assert c == [
-        {"id": sid, "type": "govee", "alias": "kitchen", "last_seen_s": None, "value": None, "has_key": False}
+        {
+            "id": sid,
+            "type": "govee",
+            "alias": "kitchen",
+            "name": "",
+            "last_seen_s": None,
+            "value": None,
+            "has_key": False,
+        }
     ]
     assert all(EXT_ENTRY_KEYS <= set(e) for e in json.loads(rs[1].body)["ext"].values())
     assert json.loads(rs[1].body)["ext"] == {
         "kitchen": {"type": "govee", "temp_c": 23.96, "humidity": 58.48, "battery": 90, "age_s": 0}
     }
     assert rs[2].json()["configured"] == []
+
+
+def test_sensors_display_name_on_add_and_rename(web_cli):
+    """``name`` on add, alone with ``id``, or with ``alias``: shown in ``/api/sensors`` and ``ext.<alias>``;
+    "" clears it.
+
+    .. test:: /api/sensors: a sensor's display name on add and rename, shown in /api/state
+       :id: T_FW_SENSORS_API_NAME
+       :links: R_FW_SENSORS
+    """
+    on = ["kvhex exp_sensors 01", *STATION, *GOVEE_SEEN]
+    rs, _ = drive(web_cli, [*(s.encode() for s in on), req("GET", "/api/sensors")])
+    sid = rs[0].json()["seen"][0]["id"]
+    rs, _ = drive(web_cli, [*(s.encode() for s in on),
+                            req("POST", "/api/sensors", '{"add":%d,"alias":"kuehlschrank","name":"Kühlschrank"}' % sid),
+                            GOVEE_SEEN[0].encode(), req("GET", "/api/state"),
+                            req("POST", "/api/sensors", '{"id":%d,"name":"Kühlschrank hinten"}' % sid),
+                            req("POST", "/api/sensors", '{"name":"Küche","id":%d,"alias":"kueche"}' % sid),
+                            req("POST", "/api/sensors", '{"id":%d,"name":""}' % sid), req("GET", "/api/state")])  # fmt: skip
+    assert [(c["alias"], c["name"]) for c in rs[0].json()["configured"]] == [("kuehlschrank", "Kühlschrank")]
+    assert json.loads(rs[1].body)["ext"]["kuehlschrank"]["name"] == "Kühlschrank"
+    assert [(c["alias"], c["name"]) for r in rs[2:5] for c in r.json()["configured"]] == [
+        ("kuehlschrank", "Kühlschrank hinten"),
+        ("kueche", "Küche"),
+        ("kueche", ""),
+    ]
+    assert "name" not in json.loads(rs[5].body)["ext"]["kueche"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"add":SID,"name":"%s"}' % ("x" * 25),
+        '{"add":SID,"name":"%s"}' % ("Ä" * 12 + "x"),  # 25 bytes
+        '{"add":SID,"name":"a\x7fb"}',
+        b'{"add":SID,"name":"K\xfcche"}',  # Latin-1, not UTF-8
+        b'{"add":SID,"name":"\xc2\x85"}',  # C1 NEL
+        '{"id":SID,"alias":"porch","name":"%s"}' % ("x" * 25),  # the alias stays too
+    ],
+)
+def test_sensors_post_bad_name(web_cli, body):
+    """A bad display name answers 400 bad_name and changes nothing (also not the alias given with it)."""
+    on = ["kvhex exp_sensors 01", *STATION, *GOVEE_SEEN]
+    rs, _ = drive(web_cli, [*(s.encode() for s in on), req("GET", "/api/sensors")])
+    sid = str(rs[0].json()["seen"][0]["id"])
+    body = body.replace(b"SID", sid.encode()) if isinstance(body, bytes) else body.replace("SID", sid)
+    rename = '"id"' in str(body)
+    added = [req("POST", "/api/sensors", '{"add":%s,"alias":"kitchen"}' % sid)] if rename else []
+    rs, _ = drive(
+        web_cli,
+        [*(s.encode() for s in on), *added, req("POST", "/api/sensors", body), req("GET", "/api/sensors")],
+    )
+    assert (rs[-2].status, rs[-2].json()) == (400, {"ok": False, "error": "bad_name"})
+    assert [(c["alias"], c["name"]) for c in rs[-1].json()["configured"]] == (
+        [("kitchen", "")] if rename else []
+    )
 
 
 def test_sensors_get_kicks_and_post_works_in_setup_mode(web_cli):
@@ -2564,6 +2628,9 @@ def test_sensors_get_kicks_and_post_works_in_setup_mode(web_cli):
         ("{}", "bad_json"),
         ('{"add":1', "bad_json"),
         ('{"add":1,}', "bad_json"),
+        ('{"id":1}', "bad_json"),  # neither alias nor name
+        ('{"remove":1,"name":"x"}', "bad_json"),
+        ('{"add":1,"name":7}', "bad_json"),
         ('{"add":65535}', "unknown_id"),
         ('{"add":SID,"alias":"Küche"}', "bad_alias"),
         ('{"add":SID,"alias":"a-very-long-alias-x"}', "bad_alias"),
@@ -4036,6 +4103,7 @@ BACKUP_KEYS = {
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
+    "sens_names",
     "th_cfg",
     "th_on",
     "pw_ign",
@@ -4095,6 +4163,18 @@ SMALL = {  # the 1- and 2-byte keys, each in range (ph_min little-endian, disp_o
 # a sens_list blob: 1 entry (type 0, a public example address, a key, alias "innen"), 16 slots, 657 bytes
 SENS_ENTRY = bytes([0, 0]) + bytes.fromhex("AABBCCDDEEFF") + bytes(range(16)) + b"innen".ljust(17, b"\0")
 SENS_LIST = (bytes([1]) + SENS_ENTRY).ljust(1 + 16 * len(SENS_ENTRY), b"\0")
+
+
+def _names(*slots):
+    """A sens_names record: 16 slots of {addr[6], name[25]} (CALI_SENS_NAME_MAX 24 + NUL), these first."""
+    raw = b"".join(
+        bytes.fromhex(a) + n.encode("latin-1" if "\xc3" in n else "utf-8").ljust(25, b"\0") for a, n in slots
+    )
+    return raw.ljust(16 * 31, b"\0")
+
+
+# its sens_names record: the display name of the sensor at AA:BB:CC:DD:EE:FF
+SENS_NAMES = _names(("AABBCCDDEEFF", "Kühlschrank"))
 # what a phone browser sends along: the restore must fit the request buffer with headers like these
 BROWSER_HEADERS = (
     "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -4120,6 +4200,7 @@ def _full_store():
             '{"target":2150}',
         ),  # th_cfg, the current version (2000 is the default: not stored)
         "kvhex sens_list " + SENS_LIST.hex(),
+        "kvhex sens_names " + SENS_NAMES.hex(),
         *("kvhex %s %s" % kv for kv in SMALL.items()),
         *("kvhex %s %s" % kv for kv in NOT_BACKED_UP.items()),
         *("kvhex %s %s" % kv for kv in BOND.items()),
@@ -4226,6 +4307,7 @@ def test_backup_holds_exactly_the_allow_listed_keys(web_cli):
     body["kv"] = {k: v for k, v in body["kv"].items() if k in BACKUP_KEYS}
     assert {k: base64.b64decode(v).hex() for k, v in body["kv"].items()} == stored
     assert base64.b64decode(body["kv"]["sens_list"]) == SENS_LIST
+    assert base64.b64decode(body["kv"]["sens_names"]) == SENS_NAMES
     for k in NOT_BACKED_UP:
         assert k not in body["kv"]
     # only the keys present: a store with WiFi alone backs up WiFi alone
@@ -4286,6 +4368,7 @@ RESTORE_ORDER = [  # web.c BACKUP_KEYS order: the "restored" list
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
+    "sens_names",
     "th_cfg",
     "th_on",
     "pw_ign",
@@ -4379,6 +4462,10 @@ def test_restore_only_on_a_fresh_board(web_cli):
             sens_list=base64.b64encode(SENS_LIST[:1] + b"\x04" + SENS_LIST[2:]).decode()
         ),  # no type 4
         _wifi_backup(sec_our_01=base64.b64encode(bytes(40)).decode()),  # a slot with a leading zero
+        _wifi_backup(sens_names=base64.b64encode(SENS_NAMES[:-1]).decode()),  # not 16 x 31 bytes
+        _wifi_backup(sens_names=base64.b64encode(bytes(6) + b"x" * 25 + SENS_NAMES[31:]).decode()),  # no NUL
+        _wifi_backup(sens_names=base64.b64encode(_names(("AABBCCDDEEFF", "K\xc3"))).decode()),  # cut UTF-8
+        _wifi_backup(sens_names=base64.b64encode(_names(("AABBCCDDEEFF", "a\x1bb"))).decode()),  # ESC
         _wifi_backup(  # two sensors with the same alias: one ext key, one reading lost
             sens_list=base64.b64encode(
                 (
@@ -4775,3 +4862,32 @@ def test_restore_onto_another_board_skips_the_bond(web_cli, case):
         {"ok": True, "restored": RESTORE_ORDER, "skipped": BOND_KEYS, "bond": "other_device", "reboot": True},
     )
     assert _kvx(other) == ["<missing>"] * len(BOND_KEYS)
+
+
+@pytest.mark.parametrize(
+    "names,want",
+    [
+        (
+            _names(("AABBCCDDEE00", "Fremd"), ("AABBCCDDEEFF", "Kühlschrank")),
+            "Kühlschrank",
+        ),  # by address, not slot
+        (_names(("AABBCCDDEE00", "Fremd")), ""),  # another sensor's name (an older backup, a failed write)
+        (SENS_NAMES[:-1], ""),  # not this build's size: no names
+    ],
+)
+def test_sensors_names_follow_the_address_not_the_slot(web_cli, names, want):
+    """A stored name labels only the sensor with its address: a names record that does not fit the list
+    (a restore that replaced the list, a failed write after a remove) never names another sensor.
+
+    .. test:: A sensor's display name is matched by its address, never by its slot alone
+       :id: T_FW_SENSORS_NAME_BY_ADDR
+       :links: R_FW_SENSORS
+    """
+    on = [
+        "kvhex exp_sensors 01",
+        *STATION,
+        "kvhex sens_list " + SENS_LIST.hex(),
+        "kvhex sens_names " + names.hex(),
+    ]
+    rs, _ = drive(web_cli, [*(x.encode() for x in on), b"sensinit", req("GET", "/api/sensors")])
+    assert [(c["alias"], c["name"]) for c in rs[0].json()["configured"]] == [("innen", want)]

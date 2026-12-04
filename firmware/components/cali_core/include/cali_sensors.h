@@ -13,7 +13,9 @@
  *    addresses decode by type (govee, victron_mppt, victron_battery) into /api/state ext.<alias> and
  *    an ext SD record at most once a minute; unconfigured ones fill a 16-row seen table with
  *    boot-local ids. The list (<= 16, NVS sens_list) survives the flag; keys never leave the ESP except in the
- *    settings backup (R_FW_SETTINGS_BACKUP: a local POST with confirm, never over the hub).
+ *    settings backup (R_FW_SETTINGS_BACKUP: a local POST with confirm, never over the hub). Each sensor
+ *    can carry a display name beside its alias (NVS sens_names, matched by address: at most 24 bytes of
+ *    UTF-8 without control characters, checked on every write and every restore), which the UI shows instead of the alias.
  * @endverbatim
  *
  * The transport opens the window (`cali_transport_t.scan_window`) and delivers CALI_TEV_ADV through
@@ -52,6 +54,11 @@ extern "C" {
 #define CALI_SENS_E_FULL (-5)
 /** @brief Error: the NVS write failed. */
 #define CALI_SENS_E_STORE (-6)
+/** @brief Error: the display name is longer than CALI_SENS_NAME_MAX bytes, not UTF-8, or has a control character. */
+#define CALI_SENS_E_NAME (-7)
+
+/** @brief The longest display name in bytes of UTF-8 (12 umlauts, 24 ASCII letters; NVS sens_names is 16 x {addr[6], name[25]}). */
+#define CALI_SENS_NAME_MAX 24
 
 /** @brief One decoded reading. */
 typedef struct {
@@ -80,6 +87,24 @@ int cali_sensors_blob_ok(const void *raw, size_t n);
 int cali_sensors_restore_ok(const void *raw, size_t n);
 
 /**
+ * @brief Whether a display name is allowed: at most CALI_SENS_NAME_MAX bytes of well-formed UTF-8 (no
+ *        overlong form, surrogate or code point above U+10FFFF) without a C0 or C1 control character or DEL.
+ *        "" is allowed (no name: the alias is shown).
+ * @param name  The name, NUL-terminated.
+ * @return 0, or CALI_SENS_E_NAME.
+ */
+int cali_sensors_name_ok(const char *name);
+
+/**
+ * @brief The settings restore's check of a sens_names record (R_FW_SETTINGS_BACKUP): this build's size
+ *        (16 x {addr[6], name[CALI_SENS_NAME_MAX + 1]}, 496 bytes), and every slot's name NUL-terminated and
+ *        taken by cali_sensors_name_ok. A slot names the configured sensor with its address only.
+ * @param raw The record. @param n Its length in bytes.
+ * @return 1 it restores, 0 it does not.
+ */
+int cali_sensors_names_ok(const void *raw, size_t n);
+
+/**
  * @brief Run the window cadence: one window of 5 s every 60 s (or 15 s after a kick) while enabled and no pairing flow runs.
  *
  * With a pairing flow running the scan state is "paused". A busy transport is retried on the next
@@ -105,8 +130,8 @@ void cali_sensors_kick(void);
 /**
  * @brief Write the `/api/state` `ext` members.
  *
- * Writes `"ALIAS":{"type":"ID",FIELD:NUMBER_OR_NULL,...,"age_s":INT_OR_NULL},...` into the open
- * object. The caller writes the braces.
+ * Writes `"ALIAS":{"type":"ID","name":"NAME",FIELD:NUMBER_OR_NULL,...,"age_s":INT_OR_NULL},...` into the
+ * open object (`name` only when a display name is set). The caller writes the braces.
  *
  * @param j       The JSON writer.
  * @param now_ms  Uptime in ms.
@@ -116,7 +141,7 @@ void cali_sensors_state_json(cali_json_t *j, uint64_t now_ms);
 /**
  * @brief Write the members of `GET /api/sensors` into the open object.
  *
- * Members: `"configured":[{id,type,alias,last_seen_s,value,has_key}]`, `"seen":[{id,type,model,rssi,value}]`
+ * Members: `"configured":[{id,type,alias,name,last_seen_s,value,has_key}]` (`name` "" when none is set), `"seen":[{id,type,model,rssi,value}]`
  * and `"scan":"ok"|"paused"`. `value` is the fields object while the last reading is less than 10
  * minutes old, else null. A seen row's `value` is its last advert decoded (null for a type that
  * needs a key), so the owner can tell the sensors apart before adding one. Seen rows older than 10
@@ -132,10 +157,11 @@ void cali_sensors_api_json(cali_json_t *j, uint64_t now_ms);
  * @param id       The boot-local id of a seen row.
  * @param alias    The alias, or NULL for the type's default.
  * @param key_hex  The 32-digit hex key, or NULL for a type without a key.
+ * @param name     The display name (cali_sensors_name_ok), or NULL for none.
  * @param now_ms   Uptime in ms; ages the seen row (a row the API hides is CALI_SENS_E_UNKNOWN).
  * @return 0 or a CALI_SENS_E_* error.
  */
-int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, uint64_t now_ms);
+int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, const char *name, uint64_t now_ms);
 
 /**
  * @brief Remove a configured sensor.
@@ -151,6 +177,14 @@ int cali_sensors_remove(uint16_t id);
  * @return 0 or a CALI_SENS_E_* error.
  */
 int cali_sensors_rename(uint16_t id, const char *alias);
+
+/**
+ * @brief Set the display name of a configured sensor (NVS sens_names); the alias stays.
+ * @param id    The sensor's id.
+ * @param name  The name (cali_sensors_name_ok); "" clears it.
+ * @return 0 or a CALI_SENS_E_* error.
+ */
+int cali_sensors_set_name(uint16_t id, const char *name);
 
 /**
  * @brief One field of a configured sensor's last reading, for the cabin thermostat (R_FW_THERMOSTAT_RUN).
