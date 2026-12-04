@@ -697,11 +697,13 @@ static int sta_stop(void) {
 
 static int ap_start(const char *ssid, const char *psk) {
     (void)ssid, (void)psk;
+    s_ap_down = 0;   /* the latest request wins: a stop before this start is not delivered after it */
     s_ap_up = 1;
     return 0;
 }
 
 static int ap_stop(void) {
+    s_ap_up = 0;
     s_ap_down = 1;
     return 0;
 }
