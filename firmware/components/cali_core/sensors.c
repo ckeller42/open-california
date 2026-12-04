@@ -174,9 +174,13 @@ typedef struct { uint8_t type, addr_type, addr[6], key[16]; char alias[17]; } se
 typedef struct { uint8_t n; sens_cfg_t e[SENS_MAX]; } sens_list_t;                         /* the sens_list blob */
 
 static sens_list_t s_cfg;
-/* The display names, index for index with s_cfg.e: a record of its own (NVS sens_names), so sens_list keeps
- * its size and an older build, an older backup and a rolled-back OTA still load it. "" = none. */
+/* The display names, index for index with s_cfg.e ("" = none). NVS keeps them in a record of their own,
+ * sens_names, so sens_list keeps its size and an older build, an older backup and a rolled-back OTA still
+ * load it. Each stored name carries its sensor's address and is matched by it on load: a names record that
+ * does not fit the list (a restore that replaced the list, a failed write after a remove) names no other sensor. */
 static char s_name[SENS_MAX][CALI_SENS_NAME_MAX + 1];
+typedef struct { uint8_t addr[6]; char name[CALI_SENS_NAME_MAX + 1]; } sens_name_rec_t;   /* = one NVS slot */
+static sens_name_rec_t s_name_rec[SENS_MAX];                                               /* the sens_names blob */
 static struct {
     cali_sensor_reading_t r;   /* r.n == 0: no reading yet */
     uint64_t next_rec_ms;      /* the next ext record is due at */
@@ -241,7 +245,16 @@ static int alias_ok(const char *alias, int self) {
 
 /* The list -> NVS, whole. */
 static int store(void) { return cali_kv_set(SENS_LIST_KEY, &s_cfg, sizeof s_cfg) == 0 ? 0 : CALI_SENS_E_STORE; }
-static int store_names(void) { return cali_kv_set(SENS_NAMES_KEY, s_name, sizeof s_name) == 0 ? 0 : CALI_SENS_E_STORE; }
+/* The names -> NVS, whole: slot i = entry i's address and name; slots past the list are zero. `n` entries. */
+static int store_names_n(int n) {
+    memset(s_name_rec, 0, sizeof s_name_rec);
+    for (int i = 0; i < n; i++) {
+        memcpy(s_name_rec[i].addr, s_cfg.e[i].addr, 6);
+        memcpy(s_name_rec[i].name, s_name[i], sizeof s_name_rec[i].name);
+    }
+    return cali_kv_set(SENS_NAMES_KEY, s_name_rec, sizeof s_name_rec) == 0 ? 0 : CALI_SENS_E_STORE;
+}
+static int store_names(void) { return store_names_n(s_cfg.n); }
 
 int cali_sensors_name_ok(const char *s) {
     static const uint32_t MIN[] = {0, 0x80, 0x800, 0x10000};   /* the smallest code point per continuation count */
@@ -264,10 +277,10 @@ int cali_sensors_name_ok(const char *s) {
 }
 
 int cali_sensors_names_ok(const void *raw, size_t n) {
-    const char(*nm)[CALI_SENS_NAME_MAX + 1] = raw;
-    if (n != sizeof s_name) return 0;
+    const sens_name_rec_t *r = raw;
+    if (n != sizeof s_name_rec) return 0;
     for (int i = 0; i < SENS_MAX; i++)
-        if (memchr(nm[i], 0, sizeof nm[i]) == NULL || cali_sensors_name_ok(nm[i]) != 0) return 0;
+        if (memchr(r[i].name, 0, sizeof r[i].name) == NULL || cali_sensors_name_ok(r[i].name) != 0) return 0;
     return 1;
 }
 
@@ -289,20 +302,25 @@ static void load(void) {
     size_t n = sizeof s_cfg;
     if (cali_kv_get(SENS_LIST_KEY, &s_cfg, &n) != CALI_KV_OK || !cali_sensors_blob_ok(&s_cfg, n))
         memset(&s_cfg, 0, sizeof s_cfg);
-    n = sizeof s_name;
-    if (cali_kv_get(SENS_NAMES_KEY, s_name, &n) != CALI_KV_OK || n != sizeof s_name) memset(s_name, 0, sizeof s_name);
+    n = sizeof s_name_rec;
+    if (cali_kv_get(SENS_NAMES_KEY, s_name_rec, &n) != CALI_KV_OK || n != sizeof s_name_rec)
+        memset(s_name_rec, 0, sizeof s_name_rec);
+    memset(s_name, 0, sizeof s_name);
     int k = 0;   /* ponytail: a type this build lacks (a rolled-back OTA) is dropped, and lost on the next edit */
     for (int i = 0; i < s_cfg.n; i++) {
         if (s_cfg.e[i].type >= NTYPES) continue;
         s_cfg.e[k] = s_cfg.e[i];
         s_cfg.e[k].alias[16] = 0;   /* NUL-terminated, whatever NVS held */
-        memmove(s_name[k], s_name[i], sizeof s_name[k]);
-        s_name[k][CALI_SENS_NAME_MAX] = 0;
-        if (cali_sensors_name_ok(s_name[k]) != 0) s_name[k][0] = 0;
+        for (int m = 0; m < SENS_MAX; m++) {   /* the name stored with this address, if any */
+            sens_name_rec_t *r = &s_name_rec[m];
+            if (memcmp(r->addr, s_cfg.e[k].addr, 6) != 0 || !r->name[0]) continue;
+            r->name[CALI_SENS_NAME_MAX] = 0;
+            if (cali_sensors_name_ok(r->name) == 0) memcpy(s_name[k], r->name, sizeof s_name[k]);
+            break;
+        }
         k++;
     }
     s_cfg.n = (uint8_t)k;
-    memset(s_name[k], 0, (size_t)(SENS_MAX - k) * sizeof s_name[0]);   /* a free slot never hands a name on */
     memset(s_val, 0, sizeof s_val);
 }
 
@@ -510,15 +528,16 @@ int cali_sensors_add(uint16_t id, const char *alias, const char *key_hex, const 
     c.addr_type = s_seen[row].addr_type;
     memcpy(c.addr, s_seen[row].addr, 6);
     strcpy(c.alias, alias);   /* alias_ok: <= 16 */
-    /* the name first: a slot past the list is cleared on load, so a failed list write leaves no stray name */
+    s_cfg.e[s_cfg.n] = c;      /* s_cfg.n < SENS_MAX: checked above */
+    memset(&c, 0, sizeof c);   /* no key copy left on the stack */
     snprintf(s_name[s_cfg.n], sizeof s_name[0], "%s", name ? name : "");
-    if (store_names() != 0) {
-        memset(&c, 0, sizeof c);
+    /* the name first: keyed by its address, it labels no other sensor if the list write then fails */
+    if (store_names_n(s_cfg.n + 1) != 0) {
+        memset(&s_cfg.e[s_cfg.n], 0, sizeof s_cfg.e[0]);
         s_name[s_cfg.n][0] = 0;
         return CALI_SENS_E_STORE;
     }
-    s_cfg.e[s_cfg.n++] = c;
-    memset(&c, 0, sizeof c);   /* no key copy left on the stack */
+    s_cfg.n++;
     if (store() != 0) {
         memset(&s_cfg.e[--s_cfg.n], 0, sizeof s_cfg.e[0]);
         s_name[s_cfg.n][0] = 0;
@@ -542,8 +561,7 @@ int cali_sensors_remove(uint16_t id) {
         load();
         return CALI_SENS_E_STORE;
     }
-    /* ponytail: two records, not one write: a failed names write here leaves NVS names shifted by one
-     * (the RAM is right; the next name write fixes NVS). One record would need a sens_list migration. */
+    /* a failed names write leaves the removed sensor's slot in NVS: keyed by its address, it names no other one */
     return store_names();
 }
 

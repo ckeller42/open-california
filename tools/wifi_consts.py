@@ -35,7 +35,7 @@ CONSTS = {
     "NET_CONNECT_RETRY_MS": 3000,
     "NET_HTTP_PORT": 80,
     # The whole request (headers + body). 6 KB since the settings restore (POST /api/restore, R_FW_SETTINGS_BACKUP):
-    # a full backup body is ~2.9 KB of base64 (sens_list alone 876 chars, sens_names 536), up to ~1.2 KB more with 3 bonds and 8
+    # a full backup body is ~2.9 KB of base64 (sens_list alone 876 chars, sens_names 664), up to ~1.2 KB more with 3 bonds and 8
     # CCCDs, plus a phone browser's headers.
     "NET_HTTP_REQ_MAX": 6144,
     # The /device recovery page budget (tests/test_web_strings.py): the rendered index_gen.html must

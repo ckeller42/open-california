@@ -4163,8 +4163,18 @@ SMALL = {  # the 1- and 2-byte keys, each in range (ph_min little-endian, disp_o
 # a sens_list blob: 1 entry (type 0, a public example address, a key, alias "innen"), 16 slots, 657 bytes
 SENS_ENTRY = bytes([0, 0]) + bytes.fromhex("AABBCCDDEEFF") + bytes(range(16)) + b"innen".ljust(17, b"\0")
 SENS_LIST = (bytes([1]) + SENS_ENTRY).ljust(1 + 16 * len(SENS_ENTRY), b"\0")
-# its sens_names record: 16 slots of 25 bytes (CALI_SENS_NAME_MAX 24 + NUL), slot 0 the display name
-SENS_NAMES = "Kühlschrank".encode().ljust(25, b"\0") + bytes(15 * 25)
+
+
+def _names(*slots):
+    """A sens_names record: 16 slots of {addr[6], name[25]} (CALI_SENS_NAME_MAX 24 + NUL), these first."""
+    raw = b"".join(
+        bytes.fromhex(a) + n.encode("latin-1" if "\xc3" in n else "utf-8").ljust(25, b"\0") for a, n in slots
+    )
+    return raw.ljust(16 * 31, b"\0")
+
+
+# its sens_names record: the display name of the sensor at AA:BB:CC:DD:EE:FF
+SENS_NAMES = _names(("AABBCCDDEEFF", "Kühlschrank"))
 # what a phone browser sends along: the restore must fit the request buffer with headers like these
 BROWSER_HEADERS = (
     "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -4452,14 +4462,10 @@ def test_restore_only_on_a_fresh_board(web_cli):
             sens_list=base64.b64encode(SENS_LIST[:1] + b"\x04" + SENS_LIST[2:]).decode()
         ),  # no type 4
         _wifi_backup(sec_our_01=base64.b64encode(bytes(40)).decode()),  # a slot with a leading zero
-        _wifi_backup(sens_names=base64.b64encode(SENS_NAMES[:-1]).decode()),  # not 16 x 25 bytes
-        _wifi_backup(sens_names=base64.b64encode(b"x" * 25 + SENS_NAMES[25:]).decode()),  # no NUL in a slot
-        _wifi_backup(
-            sens_names=base64.b64encode(b"K\xc3".ljust(25, b"\0") + SENS_NAMES[25:]).decode()
-        ),  # cut UTF-8
-        _wifi_backup(
-            sens_names=base64.b64encode(b"a\x1bb".ljust(25, b"\0") + SENS_NAMES[25:]).decode()
-        ),  # ESC
+        _wifi_backup(sens_names=base64.b64encode(SENS_NAMES[:-1]).decode()),  # not 16 x 31 bytes
+        _wifi_backup(sens_names=base64.b64encode(bytes(6) + b"x" * 25 + SENS_NAMES[31:]).decode()),  # no NUL
+        _wifi_backup(sens_names=base64.b64encode(_names(("AABBCCDDEEFF", "K\xc3"))).decode()),  # cut UTF-8
+        _wifi_backup(sens_names=base64.b64encode(_names(("AABBCCDDEEFF", "a\x1bb"))).decode()),  # ESC
         _wifi_backup(  # two sensors with the same alias: one ext key, one reading lost
             sens_list=base64.b64encode(
                 (
@@ -4856,3 +4862,32 @@ def test_restore_onto_another_board_skips_the_bond(web_cli, case):
         {"ok": True, "restored": RESTORE_ORDER, "skipped": BOND_KEYS, "bond": "other_device", "reboot": True},
     )
     assert _kvx(other) == ["<missing>"] * len(BOND_KEYS)
+
+
+@pytest.mark.parametrize(
+    "names,want",
+    [
+        (
+            _names(("AABBCCDDEE00", "Fremd"), ("AABBCCDDEEFF", "Kühlschrank")),
+            "Kühlschrank",
+        ),  # by address, not slot
+        (_names(("AABBCCDDEE00", "Fremd")), ""),  # another sensor's name (an older backup, a failed write)
+        (SENS_NAMES[:-1], ""),  # not this build's size: no names
+    ],
+)
+def test_sensors_names_follow_the_address_not_the_slot(web_cli, names, want):
+    """A stored name labels only the sensor with its address: a names record that does not fit the list
+    (a restore that replaced the list, a failed write after a remove) never names another sensor.
+
+    .. test:: A sensor's display name is matched by its address, never by its slot alone
+       :id: T_FW_SENSORS_NAME_BY_ADDR
+       :links: R_FW_SENSORS
+    """
+    on = [
+        "kvhex exp_sensors 01",
+        *STATION,
+        "kvhex sens_list " + SENS_LIST.hex(),
+        "kvhex sens_names " + names.hex(),
+    ]
+    rs, _ = drive(web_cli, [*(x.encode() for x in on), b"sensinit", req("GET", "/api/sensors")])
+    assert [(c["alias"], c["name"]) for c in rs[0].json()["configured"]] == [("innen", want)]

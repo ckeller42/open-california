@@ -904,6 +904,8 @@ class EspStub:
         bad = None
         if alias is not None and not re.fullmatch(r"[a-z0-9_-]{1,16}", alias):
             bad = "bad_alias"
+        elif name is not None and not isinstance(name, str):
+            bad = "bad_json"  # web.c: a name is a string
         elif name is not None and (len(name.encode()) > 24 or re.search(r"[\x00-\x1f\x7f-\x9f]", name)):
             bad = "bad_name"
         elif "add" in body:

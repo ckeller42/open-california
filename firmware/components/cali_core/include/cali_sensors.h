@@ -14,8 +14,8 @@
  *    an ext SD record at most once a minute; unconfigured ones fill a 16-row seen table with
  *    boot-local ids. The list (<= 16, NVS sens_list) survives the flag; keys never leave the ESP except in the
  *    settings backup (R_FW_SETTINGS_BACKUP: a local POST with confirm, never over the hub). Each sensor
- *    can carry a display name beside its alias (NVS sens_names: at most 24 bytes of UTF-8 without
- *    control characters, checked on every write and every restore), which the UI shows instead of the alias.
+ *    can carry a display name beside its alias (NVS sens_names, matched by address: at most 24 bytes of
+ *    UTF-8 without control characters, checked on every write and every restore), which the UI shows instead of the alias.
  * @endverbatim
  *
  * The transport opens the window (`cali_transport_t.scan_window`) and delivers CALI_TEV_ADV through
@@ -57,7 +57,7 @@ extern "C" {
 /** @brief Error: the display name is longer than CALI_SENS_NAME_MAX bytes, not UTF-8, or has a control character. */
 #define CALI_SENS_E_NAME (-7)
 
-/** @brief The longest display name in bytes of UTF-8 (12 umlauts, 24 ASCII letters; NVS sens_names is 16 x 25 B). */
+/** @brief The longest display name in bytes of UTF-8 (12 umlauts, 24 ASCII letters; NVS sens_names is 16 x {addr[6], name[25]}). */
 #define CALI_SENS_NAME_MAX 24
 
 /** @brief One decoded reading. */
@@ -97,7 +97,8 @@ int cali_sensors_name_ok(const char *name);
 
 /**
  * @brief The settings restore's check of a sens_names record (R_FW_SETTINGS_BACKUP): this build's size
- *        (16 x (CALI_SENS_NAME_MAX + 1) bytes), and every slot a NUL-terminated name cali_sensors_name_ok takes.
+ *        (16 x {addr[6], name[CALI_SENS_NAME_MAX + 1]}, 496 bytes), and every slot's name NUL-terminated and
+ *        taken by cali_sensors_name_ok. A slot names the configured sensor with its address only.
  * @param raw The record. @param n Its length in bytes.
  * @return 1 it restores, 0 it does not.
  */

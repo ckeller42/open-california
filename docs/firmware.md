@@ -2894,7 +2894,7 @@ Restored onto the same board (after a wipe or a reflash), the file also keeps th
 | `hub_key` | The hub data key (AES-128) | 16 B |
 | `lora_cmd_ctr` | The last accepted LoRa command counter (sealed with `hub_key`) | 2 B |
 | `sens_list` | The external sensors: type, address, key, alias | this build's size, at most 16 entries, every type known to this build, no alias twice |
-| `sens_names` | The external sensors' display names, slot for slot with `sens_list` | 16 × 25 B, every slot NUL-terminated, at most 24 bytes of UTF-8 without a control character |
+| `sens_names` | The external sensors' display names, each with its sensor's address | 16 × 31 B (`addr[6]`, `name[25]`), every name NUL-terminated, at most 24 bytes of UTF-8 without a control character |
 | `th_cfg` | The thermostat settings | the current or an older version the loader converts, every value in range |
 | `th_on`, `pw_ign`, `exp_sensors`, `exp_lora`, `ux_on`, `ac_on`, `ota_channel`, `disp_auto`, `disp_prox`, `disp_motion` | Switches | 1 B, 0 or 1 |
 | `ph_min`, `ph_soc` | Pi halt timer, battery guard | 2 B LE 0–1440 / 1 B 0–100 |
@@ -3365,9 +3365,11 @@ to the sensors and never to the pairing SM or the session.
   "Kühlschrank", with umlauts and spaces. It is at most 24 bytes of UTF-8 (`CALI_SENS_NAME_MAX`:
   24 ASCII letters or 12 umlauts), well-formed (no overlong form, no surrogate) and without a
   control character (C0, DEL, C1). `cali_sensors_name_ok` checks it on every `POST /api/sensors` and
-  on every restore. The names are in a record of their own, NVS `sens_names` (16 × 25 B, slot `i`
-  = the name of entry `i` of `sens_list`), so `sens_list` keeps its size: a list stored by an older
-  build, an older backup and a rolled-back update still load. An empty slot means no name. The
+  on every restore. The names are in a record of their own, NVS `sens_names` (16 × `{addr[6], name[25]}`),
+  so `sens_list` keeps its size: a list stored by an older build, an older backup and a rolled-back
+  update still load. A name labels only the configured sensor with its address. A names record that
+  does not fit the list (a restore of an older backup that replaced the list, a failed write after a
+  remove) therefore never names another sensor; that sensor shows its alias. The
   shared UI shows the display name wherever it showed the alias (the screens' sensor rows, the
   Sensors card, the low-battery warning, the thermostat's thermometers, the Sensors box) and falls
   back to the alias without one. The ESP's own display shows no external sensor, so it needs no

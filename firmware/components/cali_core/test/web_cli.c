@@ -75,6 +75,7 @@
  *                    (NULL when absent)
  *   sdlog <dir> <cap>   the SD side: cali_sdlog_open(dir), card "ok", a <cap>-byte /api/log page buffer;
  *                    every poll of a request then also runs cali_sdlog_page_serve (the SD task)
+ *   sensinit         cali_sensors_init() again (the sensor records as the kv store holds them now)
  *   sensadv <addr> <addr_type> <rssi> <name> <mfg hex>   a CALI_TEV_ADV into cali_sensors_on_adv at the
  *                    clock (sensors.c is real; cali_sensors_init runs at start, an empty kv store)
  *   otainit          cali_ota_init with fake ops (default: none, so /api/ota answers 503); their
@@ -538,6 +539,7 @@ int main(void) {
         else if (strcmp(w, "otainit") == 0) cali_ota_init(&fake_ota);
         else if (strcmp(w, "otanoprev") == 0) s_ota_noprev = 1;
         else if (strcmp(w, "otapending") == 0) cali_ota_verify_begin(1, 0, 60000, 900000, 2400000, 300000);
+        else if (strcmp(w, "sensinit") == 0) cali_sensors_init();   /* a reboot of the sensor list: reads the kv store */
         else if (strcmp(w, "sensadv") == 0) {
             char hex[128] = "";
             uint8_t mfg[62];

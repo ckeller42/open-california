@@ -1835,7 +1835,7 @@ static void api_hub_app(const cali_http_req_t *req, cali_http_resp_t *resp) {
  * writes anything, then restarts. Never over the hub: POST writes there are 403 local_only (ruling R21). ---- */
 
 #define BACKUP_FORMAT "oc-backup/1"
-#define BACKUP_VAL_MAX 768   /* the largest value (sens_list, 657 B; sens_names 400 B) fits */
+#define BACKUP_VAL_MAX 768   /* the largest value (sens_list, 657 B; sens_names 496 B) fits */
 #define BACKUP_B64_MAX (BACKUP_VAL_MAX / 3 * 4)
 
 typedef struct {

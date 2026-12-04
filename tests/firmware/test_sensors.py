@@ -464,12 +464,22 @@ def test_display_name_check(cli, tmp_path, name, ok):
     [b"\xc0\x80", b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\x80", b"a\xe2\x82", b"\xff"],
 )
 def test_display_name_check_refuses_malformed_utf8(cli, tmp_path, raw):
-    """Overlong forms, surrogates, code points above U+10FFFF, a lone continuation byte, a cut sequence."""
+    """Overlong forms, surrogates, code points above U+10FFFF, a lone continuation byte, a cut sequence.
+
+    .. test:: Sensor display name check refuses malformed UTF-8
+       :id: T_FW_SENSORS_NAME_UTF8
+       :links: R_FW_SENSORS
+    """
     assert run(cli, tmp_path, [f"nameok {raw.hex()}"]) == ["NAMEOK -7"]
 
 
 def test_display_name_refused_on_add_and_rename(cli, tmp_path):
-    """A bad name on add adds nothing; a bad name on rename keeps the old one."""
+    """A bad name on add adds nothing; a bad name on rename keeps the old one.
+
+    .. test:: A refused display name changes nothing, on add and on rename
+       :id: T_FW_SENSORS_NAME_REFUSED
+       :links: R_FW_SENSORS
+    """
     a2 = f"adv A4:C1:38:00:00:02 1 -70 GVH5074_0002 {GOVEE_H5074}"
     out = run(cli, tmp_path, ["init", a2, "api 1000"])
     sid = json.loads(out[-1][4:])["seen"][0]["id"]
