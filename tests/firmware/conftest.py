@@ -2,6 +2,7 @@
 NimBLE socket transport connects to it), linked to the fake unit's controller."""
 
 import asyncio
+import http.client
 import importlib.util
 import json
 import os
@@ -505,8 +506,31 @@ class QemuFirmware(Firmware):
     """The esp32s3 QEMU-probe image (``firmware/build-qemu``) booted by ``firmware/qemu/run_qemu.sh``:
     the same line reader, on QEMU's UART0 (``-serial stdio``, no monitor on the stream)."""
 
-    def __init__(self, flash, build_dir=QEMU_BUILD):
-        self._spawn(["bash", str(QEMU_RUN), str(build_dir), str(flash)])
+    def __init__(self, flash, build_dir=QEMU_BUILD, http_port=None):
+        """``http_port``: forward ``127.0.0.1:http_port`` on the host to the image's port 80 (QEMU user-network
+        ``hostfwd``, ``run_qemu.sh``'s ``CALI_QEMU_HTTP_PORT``); None = no forward."""
+        self.http_port = http_port
+        if http_port is not None:
+            os.environ["CALI_QEMU_HTTP_PORT"] = str(http_port)
+        try:
+            self._spawn(["bash", str(QEMU_RUN), str(build_dir), str(flash)])
+        finally:
+            os.environ.pop("CALI_QEMU_HTTP_PORT", None)
+
+    def http(self, method, path, body=None, headers=None, timeout=30.0):
+        """One request to the image's HTTP server through the forward: ``(status, headers, body bytes)``.
+        A JSON body (dict) goes with ``Content-Type: application/json`` (the secret routes need it)."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.http_port, timeout=timeout)
+        h = dict(headers or {})
+        if isinstance(body, dict):
+            body = json.dumps(body)
+            h.setdefault("Content-Type", "application/json")
+        try:
+            conn.request(method, path, body=body, headers=h)
+            r = conn.getresponse()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+        finally:
+            conn.close()
 
     def stop(self):
         """Power off: the device firmware has no ``quit`` (it ignores the line), so end QEMU. SIGTERM
@@ -539,10 +563,11 @@ def qemu(tmp_path):
     class _Qemu:
         flash = tmp_path / "flash.bin"
 
-        def boot(self):
+        def boot(self, http=False):
+            """``http=True``: forward a free host port to the image's port 80 (``fw.http``)."""
             for fw in started:  # one QEMU owns the flash file at a time
                 fw.stop()
-            fw = QemuFirmware(self.flash)
+            fw = QemuFirmware(self.flash, http_port=_free_port() if http else None)
             started.append(fw)
             return fw
 

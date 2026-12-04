@@ -1117,9 +1117,12 @@ void cali_ble_nimble_init(void (*sync_cb)(void)) {
 }
 
 /* The settings backup's "dev" (R_FW_SETTINGS_BACKUP): the address this chip pairs with (the type
- * ble_hs_id_infer_auto chose: the public one on the ESP32-S3), most significant byte first; -1 before sync. */
+ * ble_hs_id_infer_auto chose: the public one on the ESP32-S3), most significant byte first; -1 before sync.
+ * ble_hs_synced() first: with no controller (nimble_port_init never ran: QEMU, a board whose radio fails) the
+ * host mutex ble_hs_id_copy_addr takes does not exist, and POST /api/backup panicked (test_qemu_web.py). */
 int cali_ble_own_addr(uint8_t out[6]) {
     uint8_t a[6];
+    if (!ble_hs_synced()) return -1;
     if (ble_hs_id_copy_addr(s_own_addr_type == BLE_OWN_ADDR_RANDOM ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC, a, NULL) != 0)
         return -1;
     for (int i = 0; i < 6; i++) out[i] = a[5 - i];
