@@ -17,12 +17,21 @@
  *
  * The flash log (R_FW_FLASH_LOG): LittleFS on the `log` partition at /flog, the store while no card
  * is usable (card first). Internal flash, not the SPI bus: no display lock for it. No partition (an
- * older table): flash state none, the card log as before. A failed mount formats once at boot. */
+ * older table): flash state none, the card log as before. A failed mount formats once at boot.
+ *
+ * The QEMU tier (CONFIG_CALI_DISPLAY=n, CONFIG_CALI_QEMU_PROBE): no board package, so no card, no
+ * display lock and no PSRAM. The card stays absent and the flash log is the store: the same SD task,
+ * so test_qemu_flog.py runs this file's flash path on the real image. */
 #include "cali_sdcard_esp.h"
 
 #include <inttypes.h>
 
+#if CONFIG_CALI_DISPLAY
 #include "bsp/esp-bsp.h"
+#else
+#define bsp_display_lock(t) ((void)(t))
+#define bsp_display_unlock() ((void)0)
+#endif
 #include "driver/sdspi_host.h"
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
@@ -49,7 +58,13 @@
 #define FULL_PCT 90                     /* above: delete the oldest segment */
 #define BATCH 32                        /* records per display-lock hold */
 #define TASK_STACK 8192
+#if CONFIG_SPIRAM
 #define PAGE_BYTES (400u * 1024u)       /* /api/log: 2000 records of <= ~190 B, in PSRAM */
+#define BUF_CAPS MALLOC_CAP_SPIRAM
+#else
+#define PAGE_BYTES (16u * 1024u)        /* the QEMU image: no PSRAM, a short page in internal RAM */
+#define BUF_CAPS MALLOC_CAP_INTERNAL
+#endif
 #define WAIT_MS 200                     /* queue wait: how soon a requested /api/log page is read */
 
 static QueueHandle_t s_q;
@@ -146,6 +161,10 @@ static void unmount(void) {
 
 /* Mount only; select_store opens the log. Display lock held. */
 static void mount(void) {
+#if !CONFIG_CALI_DISPLAY
+    (void)s_powered;
+    set_state(CALI_SD_ABSENT);   /* the QEMU tier: no board, no card */
+#else
     esp_err_t e;
     if (!s_powered) {   /* AW9523 P0.4 + AXP2101 ALDO4 3.3 V; idempotent, so once is enough */
         e = bsp_feature_enable(BSP_FEATURE_SD, true);
@@ -166,6 +185,7 @@ static void mount(void) {
         if (s_last_state != (e == ESP_FAIL ? CALI_SD_ERROR : CALI_SD_ABSENT)) cali_log("sd: mount: %s", esp_err_to_name(e));
         set_state(e == ESP_FAIL ? CALI_SD_ERROR : CALI_SD_ABSENT);
     }
+#endif
 }
 
 /* The card's log is to be the open store: open it (seq floor: cali_sdlog_open), prune, room check. */
@@ -309,14 +329,15 @@ static void sd_task(void *arg) {
 }
 
 void cali_sdcard_esp_start(void) {
-    /* PSRAM: 256 B records (a text record's body); only tasks touch it, never with the cache off */
-    s_q = xQueueCreateWithCaps(QUEUE_LEN, sizeof(cali_sdlog_rec_t), MALLOC_CAP_SPIRAM);
+    /* BUF_CAPS (PSRAM; internal RAM in QEMU): 256 B records (a text record's body); only tasks touch it,
+     * never with the cache off */
+    s_q = xQueueCreateWithCaps(QUEUE_LEN, sizeof(cali_sdlog_rec_t), BUF_CAPS);
     if (!s_q || xTaskCreate(sd_task, "cali_sd", TASK_STACK, NULL, 3, NULL) != pdPASS) {
         cali_log("sd: no SD task (out of memory)");   /* cali_sdlog stays uninitialised: nothing queued */
         return;
     }
     cali_sdlog_init(put);
-    char *page = heap_caps_malloc(PAGE_BYTES, MALLOC_CAP_SPIRAM);
+    char *page = heap_caps_malloc(PAGE_BYTES, BUF_CAPS);
     if (page) cali_sdlog_page_buffer(page, PAGE_BYTES);   /* none: /api/log answers 503 */
-    else cali_log("sd: no PSRAM for the /api/log page buffer");
+    else cali_log("sd: no memory for the /api/log page buffer (%u B)", (unsigned)PAGE_BYTES);
 }

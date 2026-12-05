@@ -33,6 +33,8 @@ def hits(*paths):
         (["tests/firmware/test_qemu_ota.py"], {"firmware", "host_e2e"}),
         (["tests/firmware/test_qemu_web.py"], {"firmware", "host_e2e"}),
         (["tests/firmware/api_shape.py"], {"firmware", "host_e2e"}),  # test_qemu_web.py imports its key sets
+        (["tests/firmware/test_qemu_flog.py"], {"firmware", "host_e2e"}),
+        (["tests/firmware/test_qemu_flog_full.py"], {"firmware", "host_e2e"}),
         (
             ["sim/coresim/devices.py"],
             {"firmware", "host_e2e"},
