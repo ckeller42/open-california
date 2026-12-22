@@ -63,6 +63,8 @@ def _collect():
     for top in ("calictl", "tools", "tests"):
         for path in sorted((ROOT / top).rglob("*.py")):
             rel = path.relative_to(ROOT)
+            if {"site-packages", "venv", ".venv"} & set(rel.parts):
+                continue  # a local virtualenv under tools/ is not our source (and may be py2)
             module = ".".join(rel.with_suffix("").parts)
             for qual, doc in _docstrings(ast.parse(path.read_text(encoding="utf-8"))):
                 for kind, opts in _needs(doc):
