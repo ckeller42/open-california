@@ -50,6 +50,48 @@ sliding-door light and "save current as" collapsed under *Functions & settings* 
 
 Every screen also renders in dark mode (the `dark_*.png` on the `screenshots` branch).
 
+## Optional extras
+
+Everything in this section is optional. It needs the ESP32 satellite and add-on devices that are not
+part of the camper. Without them, their rows and the thermostat card do not show. The *Sensors*
+switch in *Satellite settings* is off by default; the setup wizard also offers these devices
+([its steps](howto-esp-wifi-setup.md#the-setup-wizards-steps)). The values in the pictures are examples.
+
+### Victron solar charger and battery sensor
+
+A Victron SmartSolar charger adds *Solar power*, *Charge phase* and *Solar yield today* to the Energy
+screen, and the satellite's *House load* row then counts its current too. A Victron Battery Sense adds
+*Battery sensor* (voltage and temperature). Each Victron device needs its key from VictronConnect once.
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/optional-victron-energy.png
+:width: 300
+:alt: Energy screen with the optional Victron rows — house load, battery sensor, solar power, charge phase, solar yield today
+```
+
+### Govee thermometers
+
+Each Govee thermometer adds a temperature and a humidity row to the Vehicle screen, under the name you
+give it. A low sensor battery shows next to the temperature.
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/optional-thermometers-vehicle.png
+:width: 300
+:alt: Vehicle screen with two optional Govee thermometers — cabin and outside temperature and humidity
+```
+
+### Cabin thermostat
+
+The thermostat is experimental and ships disabled. Its card shows on the Air heater screen only while a
+Govee thermometer is set up. Switching *AUTO* on asks for a confirmation every time. See
+{doc}`thermostat-controller`.
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/optional-thermostat-card.png
+:width: 300
+:alt: The optional thermostat card — AUTO on, cabin 19.6 °C, target 21.0 °C, time to target, thermometer
+```
+
+The supported devices, the data and the limits are in
+[External sensors](firmware.md#external-sensors-r_fw_sensors).
+
 ## ESP32 satellite pages
 
 Over its setup hotspot the ESP32 firmware serves the calictl UI, which opens on its setup wizard

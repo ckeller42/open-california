@@ -974,17 +974,44 @@ class EspStub:
         self.server.server_close()
 
 
-def capture_esp(out_dir):
-    """Screenshot, over the setup hotspot (light, English, into out_dir), the web UI's WiFi setup
-    screen and the ``/device`` recovery page.
+# The optional extras' shots (docs/screenshots.md): file name -> (dashboard tile, texts that must show).
+OPTIONAL_SHOTS = {
+    "optional-victron-energy.png": ("Energy", ("Solar", "87 W")),
+    "optional-thermometers-vehicle.png": ("Vehicle", ("19.6 °C", "3.4 °C")),
+    "optional-thermostat-card.png": ("Air heater", ("Thermostat",)),
+}
 
-    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``)
+
+def optional_stub():
+    """A satellite with every optional extra in use: a Victron charger and Battery Sense, two Govee
+    thermometers, and the cabin thermostat in AUTO."""
+    stub = EspStub("satellite")
+    fx = stub.fixtures["satellite"]
+    fx["/api/state"]["ext"] = {
+        "victron_mppt": MPPT_100_20,
+        "victron_battery": EXT_SENSORS["victron_battery"],
+        "cabin": dict(EXT_SENSORS["govee"], temp_c=19.6, humidity=54),
+        "outside": dict(EXT_SENSORS["govee"], temp_c=3.4, humidity=81),
+    }
+    fx["/api/thermostat"] = thermostat_fixture(
+        out="outside",
+        status={"enabled": True, "mode": "AUTO", "heater": "RUNNING", "t_ref": 1960, "t_out": 340,
+                "level": 4, "active": "ref", "eta_s": 1500},
+    )  # fmt: skip
+    return stub
+
+
+def capture_esp(out_dir):
+    """Screenshot (light, English, into out_dir) the satellite's pages: over the setup hotspot the web
+    UI's WiFi setup screen and the ``/device`` recovery page, then the screens with the optional extras.
+
+    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``, ``OPTIONAL_SHOTS``)
     """
     from playwright.sync_api import sync_playwright  # tool dep; imported lazily
 
     os.makedirs(out_dir, exist_ok=True)
     paths = []
-    with EspStub() as stub, sync_playwright() as pw:
+    with EspStub() as stub, optional_stub() as opt, sync_playwright() as pw:
         browser = pw.chromium.launch()
         ctx = browser.new_context(
             color_scheme="light",
@@ -1002,6 +1029,20 @@ def capture_esp(out_dir):
             pg.screenshot(path=p, full_page=True)
             paths.append(p)
             pg.close()
+        for name, (tile, texts) in OPTIONAL_SHOTS.items():
+            pg = ctx.new_page()
+            pg.goto(opt.base)
+            pg.locator(".tile", has_text=tile).first.click()
+            for text in texts:  # a renamed row fails the render instead of publishing an empty picture
+                pg.locator("#app").get_by_text(text).first.wait_for()
+            pg.wait_for_timeout(700)
+            p = os.path.join(out_dir, name)
+            if "Thermostat" in texts:  # only its card: the heater rows are the mock's idle heater
+                pg.locator("#app .card", has=pg.get_by_role("heading", name="Thermostat")).screenshot(path=p)
+            else:
+                pg.screenshot(path=p, full_page=True)
+            paths.append(p)
+            pg.close()
         browser.close()
     return paths
 
@@ -1012,7 +1053,7 @@ def main(argv=None):
     ap.add_argument(
         "--esp",
         action="store_true",
-        help="only the ESP32 satellite shots (WiFi setup + recovery page, from fixtures)",
+        help="only the ESP32 satellite shots (WiFi setup, recovery page, optional extras; from fixtures)",
     )
     args = ap.parse_args(argv)
     try:
