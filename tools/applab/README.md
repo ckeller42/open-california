@@ -368,8 +368,10 @@ involved, and it says nothing about a real phone.
 
 Every `walk.py` scenario sends `forget` to the fake and pairs again, but it leaves Android's bond in place:
 
-- **The walk failed with this error:** run the same walk again. Do not pair by hand first; that creates
-  the bond that makes the next walk fail.
+- **Give `walk.py` one scenario per call.** In a call with several, each scenario after a successful pair
+  meets the bond that the one before it left on Android.
+- **The walk failed with this error:** run only that scenario again. Do not pair by hand first; that
+  creates the bond that makes the next walk fail.
 - **Any other case in which Android is paired** (the last walk got past pairing, or you paired by hand):
   remove `VWCAMPER` in Android's Bluetooth settings, then run the walk.
 
