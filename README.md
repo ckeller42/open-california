@@ -133,8 +133,8 @@ nothing. Full guide: **[Raspberry Pi setup](https://ckeller42.github.io/open-cal
 - **Read-only by default** — the daemon writes nothing to the van until you start it with
   `--enable-writes`. Until then the web UI shows its controls disabled.
 - **Web UI** — [add `--web 8080` to the service](https://ckeller42.github.io/open-california/raspberry-pi-setup.html#web-ui) and restart it.
-- **History** — [set up InfluxDB and Grafana](calictl/deploy/GRAFANA.md); the installer option
-  `--with-sinks` adds the client for it.
+- **History** — [install and connect InfluxDB and Grafana](calictl/deploy/GRAFANA.md); the installer
+  option `--with-sinks` adds only the client library for it.
 
 > ⚠️ **Do not use kernel 6.18.50 on a Raspberry Pi 4.** Pairing works, but every later reconnect
 > fails. Kernel 6.18.34 works.
