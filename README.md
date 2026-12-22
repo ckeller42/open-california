@@ -89,10 +89,10 @@ needs only USB-C power and works **without a Raspberry Pi**.
 - **[Auto camper mode](https://ckeller42.github.io/open-california/firmware.html#auto-camper-mode-r-fw-auto-camper)** — the van
   drops camping mode when you start the engine; if it was on, the satellite turns it back on after you
   park.
-- **[Updates over WiFi](https://ckeller42.github.io/open-california/firmware.html#firmware-update-from-github-r-fw-ota)** — only when you ask, and it
-  goes back to the old version by itself if the new one fails.
-- **[Settings backup](https://ckeller42.github.io/open-california/firmware.html#settings-backup-r-fw-settings-backup)** — move all settings to a new
-  board with one file.
+- **[Updates over WiFi](https://ckeller42.github.io/open-california/firmware.html#firmware-update-from-github-r-fw-ota)** — only when you ask. A new
+  version that fails its self-check is not confirmed, and the next restart brings the old one back.
+- **[Settings backup](https://ckeller42.github.io/open-california/firmware.html#settings-backup-r-fw-settings-backup)** — move the settings to a
+  new board with one file. There you only pair with the camper and set up LoRa again.
 
 **Optional extras**
 
@@ -132,7 +132,9 @@ nothing. Full guide: **[Raspberry Pi setup](https://ckeller42.github.io/open-cal
 
 - **Read-only by default** — the daemon writes nothing to the van until you start it with
   `--enable-writes`. Until then the web UI shows its controls disabled.
-- **One service** — it holds the Bluetooth link, writes to InfluxDB and serves the web UI.
+- **Web UI** — [add `--web 8080` to the service](https://ckeller42.github.io/open-california/raspberry-pi-setup.html#web-ui) and restart it.
+- **History** — [set up InfluxDB and Grafana](calictl/deploy/GRAFANA.md); the installer option
+  `--with-sinks` adds the client for it.
 
 > ⚠️ **Do not use kernel 6.18.50 on a Raspberry Pi 4.** Pairing works, but every later reconnect
 > fails. Kernel 6.18.34 works.
