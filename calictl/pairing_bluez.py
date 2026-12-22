@@ -778,7 +778,7 @@ class BluezTransport:
                 super().__init__("org.bluez.Agent1")
 
             @method()
-            async def RequestPasskey(self, device: "o") -> "u":  # noqa: N802,N803,F821  # type: ignore
+            async def RequestPasskey(self, device: "o") -> "u":  # noqa: N802,N803,F821
                 transport._passkey_future = asyncio.get_running_loop().create_future()
                 await transport._emit(EV_PASSKEY_REQUESTED)
                 return await transport._passkey_future
