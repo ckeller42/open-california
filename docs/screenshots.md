@@ -52,7 +52,7 @@ Every screen also renders in dark mode (the `dark_*.png` on the `screenshots` br
 
 ## Optional extras
 
-Everything in this section is optional. It needs the ESP32 satellite and add-on devices that are not
+Everything in this section is optional. It needs the {term}`ESP32 satellite` and add-on devices that are not
 part of the camper. Without them, their rows and the thermostat card do not show. The *Sensors*
 switch in *Satellite settings* is off by default; the setup wizard also offers these devices
 ([its steps](howto-esp-wifi-setup.md#the-setup-wizards-steps)). The values in the pictures are examples.
@@ -81,7 +81,7 @@ give it. A low sensor battery shows next to the temperature.
 ### Cabin thermostat
 
 The thermostat is experimental and ships disabled. Its card shows on the Air heater screen only while a
-Govee thermometer is set up. Switching *AUTO* on asks for a confirmation every time. See
+Govee thermometer is set up. Switching {term}`AUTO <AUTO (thermostat)>` on asks for a confirmation every time. See
 {doc}`thermostat-controller`.
 
 ```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/optional-thermostat-card.png
