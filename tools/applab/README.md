@@ -361,11 +361,17 @@ identity, netsim reports an all-zero local private address for that link, and An
 check with `00:00:00:00:00:00` as its own address. The fake uses the address Android really connected
 with, so the two results differ.
 
-The failed attempt makes Android drop the old bond, so **the next attempt succeeds**: repeated
-forget-and-pair cycles alternate between fail and success. Pair once more, or remove the bond in
-Android's Bluetooth settings before you pair. An emulator reboot does not help. This is a property of the
-emulator's Bluetooth stack with netsim; the fake unit and `calictl` are not involved, and it says nothing
-about a real phone.
+An attempt that fails with this error makes Android drop the old bond, so **the next attempt succeeds**:
+repeated forget-and-pair cycles alternate between fail and success. An emulator reboot does not help.
+This is a property of the emulator's Bluetooth stack with netsim; the fake unit and `calictl` are not
+involved, and it says nothing about a real phone.
+
+Every `walk.py` scenario sends `forget` to the fake and pairs again, but it leaves Android's bond in place:
+
+- **The walk failed with this error:** run the same walk again. Do not pair by hand first; that creates
+  the bond that makes the next walk fail.
+- **Any other case in which Android is paired** (the last walk got past pairing, or you paired by hand):
+  remove `VWCAMPER` in Android's Bluetooth settings, then run the walk.
 
 Reboot only when `adb` or netsim wedges (Another-emulator-instance, `GOAWAY` in `emulator.log`, or
 `adb` hangs), and wait for `qemu-system-x86_64` to exit fully before you relaunch.

@@ -69,7 +69,9 @@ the `app-lab` skill. thinky-specific:
 - Fake unit env: `FAKE_UNIT_HEARTBEAT_TIMEOUT_S=600 FAKE_UNIT_PAIRING_GRACE_S=600 FAKE_UNIT_RPA_S=99999`
   + a pinned passkey.
 - Pairing fails with `DHKEY_CHECK_FAILED` when the fake forgot the bond but Android still has it →
-  **pair once more** (the failure drops Android's old bond), no reboot. Cause: the lab README.
+  **run the same walk again** (the failure drops Android's old bond), no reboot, no pairing by hand in
+  between. Android still paired from an earlier walk → remove `VWCAMPER` in its Bluetooth settings
+  first. Cause: the lab README.
 - App connects to nothing after a fake restart → ghost radio in netsimd (it outlives the emulator):
   stop the fake with SIGTERM, kill qemu, wait, kill netsimd, start again.
 - Run the fake from the **branch under test** (sync the checkout first) or the recording tests the wrong mock.
