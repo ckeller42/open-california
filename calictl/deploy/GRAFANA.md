@@ -24,6 +24,11 @@ ssh -N -L 8086:localhost:8086 -L 3000:localhost:3000 <user>@<pi>
    with the query language **Flux**, the URL `http://localhost:8086`, the organization `home`, the default
    bucket `buspi` and the read token.
 
+The same applies to daily use: over the local network, `http://<pi>:3000` sends your Grafana login and
+session unencrypted. Use the tunnel, or put the Pi on a
+[Tailscale](https://ckeller42.github.io/open-california/raspberry-pi-setup.html#remote-access-over-tailscale-https)
+network and open Grafana at the Pi's Tailscale address; Tailscale encrypts the connection.
+
 ## 1. The daemon writes to InfluxDB
 
 There is no separate reader service: the one BLE-owning daemon, `calictl serve`
