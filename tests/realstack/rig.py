@@ -28,7 +28,7 @@ CACHE = Path(tempfile.mkdtemp()) / "pairing.json"
 os.environ["CALICTL_PAIRING_CACHE"] = str(CACHE)
 
 from bumble.controller import Controller  # noqa: E402
-from bumble.hci import LeFeatureMask  # noqa: E402
+from bumble.hci import HCI_ErrorCode, HCI_StatusReturnParameters, LeFeatureMask  # noqa: E402
 from bumble.link import LocalLink  # noqa: E402
 from bumble.transport import open_transport  # noqa: E402
 
@@ -54,6 +54,8 @@ async def until(pred, timeout=40.0):
 
 async def until_state(runner, names, timeout=40.0):
     await until(lambda: runner.snapshot()["state"] in names, timeout)
+    if runner.snapshot()["state"] == "bonded":  # the address follows once persist_bond() returns
+        await until(lambda: runner.snapshot()["address"], 5)
     return runner.snapshot()
 
 
@@ -87,6 +89,25 @@ async def bond_keys(unit):
     return [(name, keys.to_dict()) for name, keys in await unit.device.keystore.get_all()]
 
 
+def keep_connect_address(controller):
+    """Make a Bumble controller keep its random address while a connection is pending or up.
+
+    The kernel connects with its static address and scans with throwaway ones. When a scan sets such an
+    address after LE Create Connection, a real controller still connects with the address it had then;
+    Bumble takes the current one (and stamps ACL packets with it). The two sides then compute the DHKey
+    check from different addresses: ``DHKEY_CHECK_FAILED``, depending on timing. Scans over the
+    simulated link do not need the address, so a late change is acknowledged and dropped (the kernel
+    sets the address again before its next connection)."""
+    apply = controller.on_hci_le_set_random_address_command
+
+    def on_set_random_address(command):
+        if controller.pending_le_connection or controller.le_connections:
+            return HCI_StatusReturnParameters(HCI_ErrorCode.SUCCESS)
+        return apply(command)
+
+    controller.on_hci_le_set_random_address_command = on_set_random_address
+
+
 async def main():
     before = set(os.listdir("/sys/class/bluetooth"))
     link = LocalLink()
@@ -99,6 +120,7 @@ async def main():
         # that queue and L2CAP waits for it, so every connect stalls 20 s and bleak times out.
         # Without the two features the kernel waits for the legacy event, which Bumble sends.
         bluez_side.le_features &= ~(LeFeatureMask.LL_PRIVACY | LeFeatureMask.LE_EXTENDED_ADVERTISING)
+        keep_connect_address(bluez_side)
         uc = Controller("unit", link=link)
         unit = build_unit(uc, uc)
         await unit.start()
