@@ -319,7 +319,7 @@ the XY point and run it again; nothing retries.
 
 ```sh
 . $LAB_DIR/env.sh
-python3 tools/applab/walk.py cooler airheater
+python3 tools/applab/walk.py cooler     # one scenario per call; Android must not hold an old bond (below)
 python3 -m tools.capture_diff tests/vectors/app/cooler.jsonl --recording    # the replay, write by write
 python3 -m tools.app_parity tests/vectors/app/session.jsonl                  # app / calictl / ESP lifecycle
 ```
@@ -352,17 +352,31 @@ is present, e.g. `lighting-zone`'s `ui("^Close$")`) or expects it already dismis
 recording session: open each tile once by hand and dismiss its coachmark before running `walk.py`
 without a dismiss step.
 
-### Pairing is a DHKEY flake — retry, don't reboot per attempt (task 6b, 2026-10-05)
+### Pairing fails with `DHKEY_CHECK_FAILED` while the emulator still holds an old bond
 
-A fresh pair fails intermittently with `pairing failure (DHKEY_CHECK_FAILED)` → the central drops
-the link with `reason=19` right after the passkey (the passkey itself verifies — all 20 SC steps
-pass). It is a Bumble SC/ECDH value-dependent flake (#228 family), ~50 % per attempt on a healthy
-boot and worse once the emulator has been rebooted many times (netsim degrades, `GOAWAY` in
-`emulator.log`). What works: **one** fresh boot from `clean_paired` (NVIDIA `-gpu host`), then retry
-the walk **without** rebooting between attempts — `walk.py` SIGTERMs its own fake so netsim keeps no
-ghost, and the reboot does not help the DHKEY roll. `lighting-zone` and `airheater` each landed in
-≤ 2 attempts this way. Reboot only when `adb`/netsim actually wedges (Another-emulator-instance, or
-`adb` hangs), and when you do, wait for `qemu-system-x86_64` to fully exit before relaunching.
+After the passkey, the fake logs `pairing failure (DHKEY_CHECK_FAILED)` and the link drops with
+`reason=19`, although the passkey is right. It happens when the fake has forgotten the bond (`forget`,
+a fresh keystore) and Android has not. Android then still resolves the fake's address to the old
+identity, netsim reports an all-zero local private address for that link, and Android computes the
+check with `00:00:00:00:00:00` as its own address. The fake uses the address Android really connected
+with, so the two results differ.
+
+An attempt that fails with this error makes Android drop the old bond, so **the next attempt succeeds**:
+repeated forget-and-pair cycles alternate between fail and success. An emulator reboot does not help.
+This is a property of the emulator's Bluetooth stack with netsim; the fake unit and `calictl` are not
+involved, and it says nothing about a real phone.
+
+Every `walk.py` scenario sends `forget` to the fake and pairs again, but it leaves Android's bond in place:
+
+- **Give `walk.py` one scenario per call.** In a call with several, each scenario after a successful pair
+  meets the bond that the one before it left on Android.
+- **The walk failed with this error:** run only that scenario again. Do not pair by hand first; that
+  creates the bond that makes the next walk fail.
+- **Any other case in which Android is paired** (the last walk got past pairing, or you paired by hand):
+  remove `VWCAMPER` in Android's Bluetooth settings, then run the walk.
+
+Reboot only when `adb` or netsim wedges (Another-emulator-instance, `GOAWAY` in `emulator.log`, or
+`adb` hangs), and wait for `qemu-system-x86_64` to exit fully before you relaunch.
 
 ### Lighting walks: dialogs and sheets that are not obvious (2026-10-06)
 
