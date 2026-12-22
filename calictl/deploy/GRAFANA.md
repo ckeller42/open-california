@@ -10,8 +10,11 @@ encrypts the passwords and tokens that you enter. Keep this command running on y
 setup:
 
 ```bash
-ssh -N -L 8086:localhost:8086 -L 3000:localhost:3000 <user>@<pi>
+ssh -N -o ExitOnForwardFailure=yes -L 8086:localhost:8086 -L 3000:localhost:3000 <user>@<pi>
 ```
+
+If the command stops with `Address already in use`, your computer uses that port itself. Change the first
+number of the pair, for example `-L 13000:localhost:3000`, and open `http://localhost:13000` instead.
 
 1. Install [InfluxDB OSS v2](https://docs.influxdata.com/influxdb/v2/install/) and start its service.
 2. Open `http://localhost:8086` and do the first setup. Enter `home` as the organization and `buspi` as the
