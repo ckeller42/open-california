@@ -1120,7 +1120,7 @@ class Server:
                 except TimeoutError:
                     pass
         finally:
-            for s_ in {sess, self._live_session()} - {None}:
+            for s_ in {s for s in (sess, self._live_session()) if s is not None}:
                 await s_.roof_leave()
         if time.monotonic() < self._roof_view_until:  # re-viewed while this one was ending
             self._roof_view_task = asyncio.ensure_future(self._roof_view_loop())
