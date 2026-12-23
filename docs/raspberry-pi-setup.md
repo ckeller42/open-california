@@ -185,8 +185,9 @@ change needs a daemon restart.
 The {term}`heartbeat` / arm / settle / follow / roof timings are the proven on-device values; the mock and
 e2e harness shrink them for speed. **Do not lower them for real hardware.**
 
-Add InfluxDB / Grafana: `calictl/deploy/GRAFANA.md`. `install.sh --with-sinks` installs the
-InfluxDB client lib; put `INFLUXDB_TOKEN` (and the other `INFLUX_*` settings) in `calictl.env`.
+Install and connect InfluxDB and Grafana:
+[`calictl/deploy/GRAFANA.md`](https://github.com/ckeller42/open-california/blob/main/calictl/deploy/GRAFANA.md).
+`install.sh --with-sinks` installs only the InfluxDB client lib; put `INFLUXDB_TOKEN` (and the other `INFLUX_*` settings) in `calictl.env`.
 
 ## Web UI
 
