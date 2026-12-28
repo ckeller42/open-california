@@ -1,5 +1,7 @@
 # How to set up the remote hub (broker, bridge, app)
 
+**From anywhere: step 2 of 2** · Before: [LoRa](howto-lora-remote-setup.md)
+
 The **remote hub** lets the Open California remote app show your van and switch a few things from
 anywhere. With WiFi at the van, the satellite talks to an MQTT broker, and the app talks to the same
 broker. Without WiFi, the satellite's LoRa uplinks go through The Things Network (TTN) and a small

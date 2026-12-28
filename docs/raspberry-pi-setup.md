@@ -1,5 +1,7 @@
 # Raspberry Pi setup
 
+**Path B, Raspberry Pi: step 1 of 2** · Next: [Pair again](howto-pair-your-camper.md), only if you need it
+
 Take a fresh Raspberry Pi (or any Debian host with a Bluetooth adapter) from nothing to
 `calictl` reading your VW California {term}`Camper Unit` over BLE and running as a background service.
 
@@ -119,6 +121,11 @@ Then adapt `calictl/deploy/calictl.service` (paths, `User`, `EnvironmentFile`) a
 `sudo systemctl enable --now calictl`.
 
 ## After install
+
+calictl now reads the camper unit and runs as a service. Two steps make it useful:
+
+1. Switch on the [web UI](#web-ui).
+2. Allow control there with `--enable-writes`. Without it, the web UI only shows values.
 
 Need to re-pair later — after moving the SD card to a new Pi, a factory reset, or a
 "Bluetooth zurücksetzen" on the camper unit itself — or just prefer a guided flow over

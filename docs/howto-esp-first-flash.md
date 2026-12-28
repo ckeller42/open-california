@@ -1,5 +1,7 @@
 # How to set up a new satellite
 
+**Path A, ESP32 satellite: step 1 of 3** · Next: [WiFi and pairing](howto-esp-wifi-setup.md)
+
 This gets the firmware onto a brand-new ESP32 "satellite" — the M5Stack {term}`CoreS3 <Satellite>`
 board that pairs with your {term}`camper unit` on its own (see [ESP32 firmware](firmware.md)). You do
 this **once per board**, over a USB cable. After that the satellite updates itself over WiFi.
@@ -89,17 +91,11 @@ E-->>O: screen: WiFi QR, calictl-esp-XXXX, hotspot password
 ```
 ````
 
-## 3. Next steps
+## 3. Next step
 
-When the satellite starts, its screen shows the setup hotspot. Carry on with:
-
-1. [How to put the ESP32 satellite on your WiFi](howto-esp-wifi-setup.md)
-2. [How to pair your camper unit](howto-pair-your-camper.md) (the satellite has the same pairing
-   wizard as the Pi — see "Pair the satellite with your camper unit" in the WiFi how-to)
-3. Optional, for control from anywhere: the wizard's **Remote access** step needs your own remote hub
-   (broker, bridge and app, set up first on a computer: [How to set up the remote
-   hub](howto-remote-hub.md)) or a LoRa module and a TTN account ([How to read your van from anywhere
-   with LoRa](howto-lora-remote-setup.md)).
+When the satellite starts, its screen shows the setup hotspot. Go on with
+[How to put the ESP32 satellite on your WiFi](howto-esp-wifi-setup.md): its setup wizard also pairs the
+satellite with the camper unit.
 
 ## Updates afterwards
 
