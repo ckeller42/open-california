@@ -1,8 +1,8 @@
 # Open California
 
-Open California shows your VW California T7 on a web page and lets you control it: water, batteries,
-fridge, lights, camping mode and heater, in English or German. It talks to the
-{term}`camper unit` over Bluetooth, runs on your own hardware and needs no cloud account.
+Open California shows your VW California T7 on a web page, in English or German. You see water,
+batteries and vehicle state, and you control the fridge, the lights, camping mode and the air heater.
+It talks to the {term}`camper unit` over Bluetooth, runs on your own hardware and needs no cloud account.
 
 ```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/light_00_dashboard.png
 :width: 32%
@@ -38,7 +38,7 @@ add the other later: the camper accepts several Bluetooth clients at once, the v
 |---|---|---|
 | **Choose it for** | a small box that runs by itself | history, dashboards and scripts |
 | **You need** | an M5Stack {term}`CoreS3 <Satellite>`, a USB-C data cable | a Raspberry Pi or another Debian computer with Bluetooth |
-| **Controls** | fridge, camping mode, lights, air heater, energy mode | the same, and everything else the unit accepts |
+| **Controls** | fridge, camping mode, lights, air heater, energy mode | the same and a few more: see {doc}`features` |
 | **History** | a log on a microSD card or in its own flash | InfluxDB and Grafana |
 | **Extras** | sensors, cabin thermostat, remote access | command line, HTTP API |
 | **Start here** | {doc}`howto-esp-first-flash` | {doc}`raspberry-pi-setup` |
