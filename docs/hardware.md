@@ -232,6 +232,38 @@ the bare readback. See the lighting section of
 - **Radio:** its own NimBLE stack and bond to the unit, next to the Pi's; WiFi for its web UI.
 - **Details:** {doc}`firmware`, {doc}`howto-esp-standalone`.
 
+## Outside thermometer
+
+An optional Bluetooth thermometer shows the outside temperature and humidity on the Vehicle screen,
+and can serve as the cabin thermostat's *Outside* thermometer. The satellite reads it without a
+connection; set it up as described in
+[External sensors](firmware.md#external-sensors-r_fw_sensors).
+
+The reference van uses the **GoveeLife Outdoor Portable Thermo-Hygrometer, model H5171** (it
+advertises as `GV5171`). According to the
+[manufacturer's product page](https://us.govee.com/products/products-govee-outdoor-thermo-hygrometer):
+
+| Property | Value |
+|---|---|
+| Protection | IP65: rain is fine, immersion is not |
+| Accuracy | ±0.3 °C, ±3 % humidity |
+| Highest temperature | 60 °C (140 °F) |
+| Bluetooth range | 60 m without obstacles; a metal van body shortens it |
+| Battery life | up to a year |
+| Size | 6.3 × 3.5 × 2.3 cm |
+
+**Where to mount it:** in the gap between the awning and the pop-up roof, strapped down next to the
+awning bracket. The awning covers it from above, and it does not stick out.
+
+![The black thermometer, circled in red, strapped down between the awning bracket and the white pop-up roof](assets/outside-thermometer-mount.jpg)
+
+```{warning}
+Nothing may get between the pop-up roof and its seal. Fasten the thermometer and its strap so that
+they cannot slip, then open and close the roof once while you watch that spot.
+```
+
+Direct sun and a van that is still warm from the drive or the heater make the reading too high.
+
 ## Sinks
 
 Grafana over InfluxDB, fed by the daemon on the Pi that owns its BLE link to the unit; the daemon

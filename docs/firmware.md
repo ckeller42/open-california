@@ -3289,7 +3289,8 @@ to them.
 - **Victron Battery Sense** (and other Victron battery monitors): battery voltage and, when the
   device sends it, a temperature.
 - **Govee thermometers** (H5074, H5075, GV5179, GV5171 and the H5101/H5102/H5174/H5177 family):
-  temperature, humidity and the sensor's own battery.
+  temperature, humidity and the sensor's own battery. For a model that suits the outside of the van and
+  where to mount it, see [Outside thermometer](hardware.md#outside-thermometer).
 
 The Victron adverts are the encrypted {term}`Instant Readout`; the owner enters the device's key once. The
 Govee adverts are not encrypted. This track is **off by default** and gated by the
