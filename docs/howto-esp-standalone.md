@@ -1,5 +1,7 @@
 # How to run the satellite on its own
 
+**Path A, ESP32 satellite: step 3 of 3** · Before: [WiFi and pairing](howto-esp-wifi-setup.md)
+
 The ESP32 "satellite" — the M5Stack {term}`CoreS3 <Satellite>` board that pairs with your
 {term}`camper unit` (see [ESP32 firmware](firmware.md)) — does not need the Raspberry Pi
 ({term}`buspi`). It updates itself from GitHub, keeps its own clock, writes every reading to its
@@ -32,11 +34,11 @@ own flash (only if it was flashed over USB with the full image); everything else
 
 | Where you are | Open |
 |---|---|
-| In the van, on the van's WiFi | **<http://192.168.8.183>** (or **<http://calictl-esp.local>** if your device can open `.local` names) |
-| Anywhere, with Tailscale on your phone or laptop | **<https://busnet.tail0e7f29.ts.net:8443/>** |
+| In the van, on the van's WiFi | **<http://calictl-esp.local>**, or `http://<ip>` with the address from the satellite's screen if your device cannot open `.local` names |
+| Anywhere, with Tailscale on the van's router and on your phone or laptop | `https://<router>.<tailnet>.ts.net:8443/` |
 
-The **HTTPS address** goes through the van router's Tailscale, so it works only on your own
-tailnet — nobody else on the internet can reach it. It also lets your phone install the page as an
+The **HTTPS address** is optional: it needs a router in the van that runs Tailscale and forwards this
+address to the satellite. It works only on your own tailnet — nobody else on the internet can reach it. It also lets your phone install the page as an
 app. If it doesn't load (the router is offline, or Tailscale is off on your phone), use the plain
 address on the van's WiFi; that one always works there.
 
@@ -90,3 +92,12 @@ computer and a USB-C cable. Someone with the project checked out runs
 `tools/esplab/flash_ci.sh <run-id> <port>` (described in `firmware/README.md`, "On-board
 verification"). This writes the firmware over the cable and **keeps** the pairing and the WiFi.
 Don't use the first-flash file `cali_fw_full.bin` for this — it erases both.
+
+## Next step
+
+The satellite is set up. What you can add:
+
+- [The web UI](screenshots.md) shows every screen, and the optional sensors.
+- [How to read your van from anywhere with LoRa](howto-lora-remote-setup.md) needs the LoRa module, but no
+  internet in the van.
+- [How to set up the remote hub](howto-remote-hub.md) adds live values and a few commands from anywhere.

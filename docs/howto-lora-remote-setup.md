@@ -1,5 +1,7 @@
 # How to read your van from anywhere with LoRa
 
+**From anywhere: step 1 of 2** · Before: a satellite that is [on your WiFi and paired](howto-esp-wifi-setup.md) · Next: [Remote hub](howto-remote-hub.md)
+
 The satellite can send a few numbers (batteries, water, solar, the cooler) over {term}`LoRaWAN` to
 The Things Network. The **Open California remote app** reads them from there, so you see your van
 from anywhere, with no router, no Raspberry Pi and no Tailscale in the van. The remote app is a
@@ -188,3 +190,8 @@ To remove everything, do both and then delete the device and the application in 
 - Without a remote hub on the phone, all values come over LoRa and can be hours old. The app says so
   above the values. To see live data, tap **Scan the van's code** there and scan the van's hub code
   ([Remote hub](howto-remote-hub.md)).
+
+## Next step
+
+For live values over WiFi, and to switch the heater and camping mode from anywhere, go on with
+[How to set up the remote hub](howto-remote-hub.md).

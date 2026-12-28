@@ -1,5 +1,7 @@
 # How to put the ESP32 satellite on your WiFi
 
+**Path A, ESP32 satellite: step 2 of 3** · Before: [Flash the board](howto-esp-first-flash.md) · Next: [Everyday use](howto-esp-standalone.md)
+
 This walks you through connecting the ESP32 "satellite" — the small M5Stack {term}`CoreS3 <Satellite>` board that
 pairs with your {term}`camper unit` on its own, without the Raspberry Pi (see [ESP32 firmware](firmware.md))
 — to your WiFi, so you can open the camper UI from a phone or laptop.
@@ -431,3 +433,9 @@ back**. The replies you'll see:
 | *Only via buspi or the app* on the roof | By design — the roof is not controlled from the satellite. Use the Pi's page or the vendor app. |
 | *the wake-up light needs the time from the web page — set it there* | The request came without the page's clock — an old page still open from before the update, or a script. Reload <http://calictl-esp.local> and set the wake-up light on the page. |
 | *wake-up config not known yet (the unit has not reported it): give on\|off with the edit*, or the wake-up card shows *Wake-up settings not known yet — the unit has not reported them* | The unit has not told the satellite its wake-up settings. Change the wake-up time: the satellite then asks the unit for its settings (about 2 s) and sets the new time with them. If the unit does not answer with them, the edit is refused with this reason and nothing is changed; set the wake-up light once in the vendor app or on the Pi's page, then try again. |
+
+## Next step
+
+The satellite is on your WiFi and paired with the camper unit. Go on with
+[How to run the satellite on its own](howto-esp-standalone.md): power, updates and what the status rows
+mean.

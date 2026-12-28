@@ -1,21 +1,20 @@
 # How to pair your camper unit
 
-This walks you — another T7 owner running open-california — through bonding your Raspberry Pi
-("{term}`buspi`" in the rest of the docs; call yours whatever you like) to your camper unit over
-Bluetooth LE, using the web UI's guided pairing wizard. It assumes you already installed
-open-california (see [Raspberry Pi setup](raspberry-pi-setup.md)) and are standing at the van.
+**Path B, Raspberry Pi: step 2 of 2** · Before: [Install](raspberry-pi-setup.md)
+
+This page pairs your Raspberry Pi ("{term}`buspi`" in the rest of the docs) with your camper unit, with
+the web UI's pairing wizard. You need it only to pair again, or if you skipped the pairing in the
+installer.
+
+**You have the ESP32 satellite?** Its setup wizard pairs it: see
+[Pair the satellite with your camper unit](howto-esp-wifi-setup.md#pair-the-satellite-with-your-camper-unit).
+The wizard is the same, so the steps, the picture and the table of messages on this page help there too.
 
 > **Note.** This page covers the **web UI wizard** — the way to pair (or re-pair) once the
 > daemon is installed and running. The installer's own one-time pairing step (`install.sh`,
 > driven from a terminal) is documented in
 > [Raspberry Pi setup](raspberry-pi-setup.md#the-pairing-step); both end up writing the same
 > bond to the same pairing cache, so you only need one of them.
-
-**ESP32 satellite?** It runs this same wizard from its own page — at
-<http://calictl-esp.local>, or over its setup hotspot at <http://192.168.4.1/app> — with its own
-hints instead of the Pi's (no scanner or `CALICTL_ADDR` steps). A Pi running calictl can stay
-connected while the satellite pairs — the unit serves several Bluetooth clients at once. See
-[Pair the satellite with your camper unit](howto-esp-wifi-setup.md#pair-the-satellite-with-your-camper-unit).
 
 ## What you need
 
@@ -134,3 +133,9 @@ you've bonded does the unit expose its stable **identity** address, which is wha
 learns and stores during pairing (in the pairing cache, shown in the wizard's "✓ Paired — "
 line). Seeing the address change between pairing attempts, or between scans before you've
 paired, is expected and needs no action — the identity address behind it is what stays fixed.
+
+## Next step
+
+calictl reads the camper unit again. [The web UI](screenshots.md) shows every screen; to get history and
+dashboards, connect
+[InfluxDB and Grafana](https://github.com/ckeller42/open-california/blob/main/calictl/deploy/GRAFANA.md).
