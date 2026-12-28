@@ -25,7 +25,8 @@ The satellite **cannot tell you how much power it uses** — its power chip has 
 you want to know, put a small USB-C power meter between the supply and the board.
 
 Put a **microSD card** in the CoreS3's card slot if you want the log (a FAT32-formatted card, as sold up
-to 32 GB; a 32 GB card holds decades of it). Without a card everything else works; there is just no log.
+to 32 GB; a 32 GB card holds decades of it). Without a card the satellite keeps a much smaller log in its
+own flash (only if it was flashed over USB with the full image); everything else works the same.
 
 ## Where to open it
 
@@ -45,13 +46,16 @@ Updates come over WiFi from the project's GitHub page — **only when you ask**;
 updates on its own.
 
 1. Open the satellite's page, then **⋮ → Device status → Satellite settings**.
-2. In the **Firmware update** row tap **Check for update**.
+2. In the **Firmware update** card tap **Check for update**. **Channel** decides which versions it
+   offers: *stable (tested)* is the default, *latest (every merge)* offers every change.
 3. If a newer version is there, the button turns into **Install `<version>`**. Tap it.
 4. The row counts up (*downloading … %*, *verifying …*, *installed, restarting …*). The satellite
    restarts; reload the page after a short while and it shows the new version.
 
-**Just merged a change and it still says *up to date*?** GitHub sometimes hands out the previous
-version for a minute or two after a change. Wait a moment and tap **Check for update** again.
+**Just merged a change and it still says *up to date*?** On the default channel a merged change does
+not appear until it is released as stable; choose *latest (every merge)* to get it now. On that channel
+GitHub sometimes hands out the previous version for a minute or two after a change. Wait a moment and
+tap **Check for update** again.
 
 Updates keep the pairing with the camper unit and the saved WiFi. They need the satellite on a
 normal WiFi network with internet (not its own setup hotspot).
@@ -60,28 +64,25 @@ normal WiFi network with internet (not its own setup hotspot).
 
 You see these under **⋮ → Device status**, and on the **Satellite settings** page:
 
-- **Storage** — the SD card. *SD 28.1 of 29.7 GB free · log #48211* means the card works; the
-  number is the latest log entry, so it should go up while the camper unit is connected. *No SD
-  card* means none is in (or it isn't detected — push it in again; the satellite checks every 5
-  minutes). *SD card error* means a card is there but can't be used — reformat it as FAT32 on a
+- **Storage** — the SD card. *SD 28.1 of 29.7 GB free* means the card works. *No SD card* means none
+  is in (or it isn't detected — push it in again; the satellite checks every 5 minutes); *Internal
+  log … of … MB free* next to it is the smaller log in the satellite's own flash. *SD card error* means a card is there but can't be used — reformat it as FAT32 on a
   computer, or try another card. *N records dropped* means the satellite couldn't write fast enough for a moment
   and some entries were lost; occasional small numbers are harmless.
-- **Resources** — how busy the satellite is. *RAM 61 KB free (lowest 38)* is memory free now and
-  the lowest since it started; *PSRAM … KB free* is its larger second memory; *CPU 4 %* is how busy
-  the processor is. Nothing to do here unless something stops working — then these numbers help
-  when reporting the problem.
-- **Clock** (on the *Satellite settings* page) — where the satellite gets the time for its log. *Clock
-  synced (SNTP)* is internet time, the best. *Clock from the camper unit* uses the camper unit's own
-  clock, which is a few seconds behind — fine for the log. *Clock not synced yet* or *No clock
-  source* happen briefly after a restart, or when there is no internet and the camper unit's clock
-  is blank (it sometimes is for hours while the van is parked); entries from then get their time
-  filled in later when possible. *boot 17* counts restarts.
+- **Diagnostics ›** — raw values (memory, CPU, restarts, log number) for a problem report.
+- **Clock** (in the *Satellite* card) — where the satellite gets the time for its log. *synced* is
+  internet time, the best. *from the camper unit* uses the camper unit's own clock, which is a few
+  seconds behind — fine for the log. *not synced yet* or *no source* happen briefly after a restart,
+  or when there is no internet and the camper unit's clock is blank (it sometimes is for hours while
+  the van is parked); entries from then get their time filled in later when possible.
 
 ## If it doesn't come back after an update
 
-**It repairs itself.** A new version has to run cleanly for one minute before the satellite keeps
-it. If it crashes or keeps restarting before then, the satellite goes back to the previous version
-by itself. Give it two minutes, then reload the page: it shows the old version again. Tell the
+**It repairs itself.** The satellite keeps a new version once it has run for at least a minute and has
+connected to the camper unit (with no unit in reach: after 15 minutes). Do not cut the power before
+that: any restart goes back to the previous version. If the new version crashes, the satellite goes
+back by itself. Give it two minutes, then reload the page: it shows the old version again. If the new
+version runs but cannot connect to a unit in reach, going back takes up to about 40 minutes. Tell the
 project which version failed, and don't install that one again.
 
 **Only if it is still dead after that** (the screen stays dark or it keeps restarting): it needs a

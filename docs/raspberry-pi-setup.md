@@ -164,6 +164,8 @@ change needs a daemon restart.
 | `CALICTL_ADAPTER_RESET` | off | `1` = power-cycle the adapter to recover from a failed connect. Off because `hci0` is shared with the other buspi BLE readers |
 | `CALICTL_PERSISTENT_SESSION` | `1` | `0` = no persistent armed session; connect per operation |
 | `CALICTL_UI_IDLE_S` | `25` | release the persistent session after this long without web-UI activity — nobody is watching, so the held link and its heartbeat stop, sparing the unit and the shared radio |
+| `CALICTL_UI_POLL_S` | `5` | poll interval while the web UI is active and the session is up |
+| `CALICTL_UX` | `1` | `0` = the web UI sends no usage beacons and none are recorded |
 | `CALICTL_SESSION_WAIT_S` | `6` | how long a command waits for the supervisor's session before falling back to a cold connect (a roof move never waits: it runs inside a live session, or opens its own connection at once) |
 | `CALICTL_FAST_CONFIRM_S` | `1.2` | how long a lighting command waits for the `1502` notification before returning an optimistic "sent" |
 | `CALICTL_STATE_CACHE` | `~/.cache/calictl/last_state.json` | persisted last-known state (shown while the van is asleep) |
@@ -175,10 +177,13 @@ change needs a daemon restart.
 | `CALICTL_ARM_DELAY_S` | `3.0` | heartbeat time before a control write (lets the unit register it) |
 | `CALICTL_SETTLE_S` | `2.5` | wait after a write before the readback |
 | `CALICTL_FOLLOW_DELAY_S` | `0.3` | gap before a commit/follow frame |
+| `CALICTL_CONFIG_PULL_S` | `2.0` | how long a wake-up or light-config edit waits for the unit to report its config |
+| `CALICTL_WATER_SETTLE_S` | `5.0` | a new water level counts only after it has stayed unchanged this long |
 | `CALICTL_WATER_PUSH_WAIT_S` | `0` (disabled) | wait for a fresh `1302` water push during a read — an unvalidated hypothesis, see `business-logic/value-freshness.md` |
 | `CALICTL_ROOF_PERIOD_S` | `0.5` | roof move-frame (SafetyCounter) cadence |
 | `CALICTL_ROOF_MAX_TRAVEL_S` | `30.0` | hard cap on one roof move |
 | `CALICTL_ROOF_LIMIT_POLL_S` | `1.0` | how often a roof move polls `Position` to auto-stop at the limit |
+| `CALICTL_ROOF_VIEW_LAPSE_S` | `15` | the roof page's STOP stream ends this long after the page's last refresh |
 | `CALICTL_AUTO_CAMPER_MIN_SOC`, `…_WINDOW_S`, `…_MAX_FAILS` | `20`, `120`, `3` | auto camper mode guards — see `business-logic/auto-camper-mode.md` |
 | `CALICTL_OBSERVE_BURST_INTERVAL_S`, `CALICTL_OBSERVE_BURST_S` | `3`, `180` | fast-poll burst after an engine start — see `business-logic/auto-camper-mode.md` |
 
@@ -207,8 +212,8 @@ per-feature screens) from the same BLE-owning process — no extra connection:
   Tailscale (see below) — a private, encrypted overlay — rather than port-forwarding.
 - Uninstalled features are hidden. Controls the unit refuses in the current state are **greyed
   out with a reason** (shown under the row): camping mode only when stationary (ignition
-  off); camping lights + rear USB only while camping mode is on; roof open/close while a roof
-  alert blocks movement (roof moved too often, low battery, fault, roof open while the vehicle
+  off); camping lights + rear USB only while camping mode is on; roof open/close until
+  the ignition is on and the checklist is confirmed, and while a roof alert blocks movement (roof moved too often, low battery, fault, roof open while the vehicle
   may move). The roof is **press-and-hold**: it moves while the button is held and stops the
   moment you release (anywhere on the page). Lighting writes DO
   actuate the lamps, but the state-char readback is a write-through echo, so the UI says
@@ -340,7 +345,8 @@ buspi's live data always wins and the ESP fills the hours buspi was off or out o
   `device`) has no point within ±90 s; an unknown type is dropped. Counted in `diag_points`
   (`R_ESP_INGEST_EXT`, verified by `T_ESP_INGEST_EXT`).
 - **Config** — serve's env (`INFLUXDB_TOKEN`, `INFLUX_URL`/`INFLUX_ORG`/`INFLUX_BUCKET`, from
-  `/etc/buspi/secrets.env`). Each run logs `{pulled, written, skipped_covered, thinned,
+  `/etc/buspi/secrets.env` on the reference Pi; on an `install.sh` host the file is
+  `/etc/opencalifornia/calictl.env`). Each run logs `{pulled, written, skipped_covered, thinned,
   skipped_no_time, held, lost, diag_points}` (`lost` = records the card deleted at 90 % full before they were ingested).
 
 ```sh
@@ -356,7 +362,9 @@ python3 -m calictl esp-ingest --url http://<esp> --verify    # check InfluxDB: b
 ```
 
 **The timer (not installed by `install.sh`).** `calictl/deploy/calictl-esp-ingest.service` (oneshot)
-and `calictl-esp-ingest.timer` (every 5 min). After a first `--dry-run` and a `--verify` look:
+and `calictl-esp-ingest.timer` (every 5 min). The unit files hold the paths of the reference Pi. On an
+`install.sh` host, first change `ExecStart`, `WorkingDirectory`, `User` and `EnvironmentFile` to match
+your `calictl.service`. After a first `--dry-run` and a `--verify` look:
 
 ```sh
 sudo cp calictl/deploy/calictl-esp-ingest.{service,timer} /etc/systemd/system/
@@ -425,7 +433,8 @@ Requirement `R_SOAK_REPORT` (in the script's docstring, `docs/api.md`).
 **Gate rule.** The stable firmware must be green for 72 h; then switch the sensors on
 and run another 72 h; then 72 h with it off again, then 72 h on. Only a green window counts.
 
-**The timer (not installed by `install.sh`).** Same shape as the ingest timer, daily at 08:00:
+**The timer (not installed by `install.sh`).** Same shape as the ingest timer, daily at 08:00;
+on an `install.sh` host change the same unit lines first:
 
 ```sh
 sudo cp calictl/deploy/calictl-esp-soak.{service,timer} /etc/systemd/system/

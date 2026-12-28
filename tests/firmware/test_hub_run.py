@@ -36,6 +36,11 @@ UP = ["cfg", "changed", "online 1", "tick 1000"]
 
 
 def test_one_request_gives_one_answer_and_one_state():
+    """
+    .. test:: hub: a sealed request gets one answer, and the state is published on connect and after it
+       :id: T_FW_HUB_RUN_REQUEST
+       :links: R_FW_REMOTE_HUB
+    """
     out = _run(*UP, "mark", "req " + json.dumps(CMD), "tick 1100")
     assert out[0] == "START" and _posts(out[: out.index("MARK")]) == ['POST state {"st":1}']  # on connect
     after = _posts(out[out.index("MARK") :])
@@ -66,12 +71,22 @@ def test_a_retained_request_after_a_reboot_is_dropped():
 
 
 def test_state_every_30_s_and_not_while_http_sends():
+    """
+    .. test:: hub: the state is published every 30 s, held back while HTTP sends
+       :id: T_FW_HUB_RUN_STATE_30S
+       :links: R_FW_REMOTE_HUB
+    """
     out = _run(*UP, "mark", "tick 20000", "tick 30999", "busy 1", "tick 31000", "busy 0", "tick 31100")
     assert _posts(out[out.index("MARK") :]) == ['POST state {"st":2}']
     assert out[-1] == 'POST state {"st":2}'  # held back while the HTTP core sent, then at once
 
 
 def test_no_config_nothing_runs():
+    """
+    .. test:: hub: without a config nothing runs
+       :id: T_FW_HUB_RUN_NO_CONFIG
+       :links: R_FW_REMOTE_HUB
+    """
     assert _run("online 1", "tick 1000", "tick 60000", "status") == ["STATUS 0 0 0 0"]
 
 

@@ -50,7 +50,7 @@ right section; a changed header needs nothing.
 ## Gates (run all three)
 
 ```sh
-tools/ci.sh docs     # Docker: doxygen + sphinx -W; must end `site -> /tmp/site`, no warnings
+tools/ci.sh docs     # Docker: doxygen + sphinx -W; must end `site -> docs/_build/site`, no warnings
 tools/ci.sh linux    # CI's gcc -Werror compiles the headers (catches -Wcomment)
 tools/ci.sh needs-trace   # every need defined and autodoc'd
 ```

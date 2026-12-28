@@ -58,6 +58,7 @@ flowchart TB
   graf["Grafana<br/>dashboards"]
   idb[("InfluxDB<br/>time series")]
   tts[("The Things Stack<br/>LoRaWAN network and storage")]
+  hub[("Remote hub<br/>owner's MQTT broker, optional")]
   owner -->|web UI or CLI| sys
   owner -->|web UI over WiFi| esp
   owner -->|uses| app
@@ -67,14 +68,16 @@ flowchart TB
   app ---|BLE, concurrent central| unit
   sys -->|numeric fields| idb
   idb --> graf
-  esp -->|LoRaWAN uplinks, experimental| tts
-  owner -->|reads far away| tts
+  esp ---|LoRaWAN uplinks and sealed downlinks, experimental| tts
+  esp ---|sealed state and commands| hub
+  owner -->|remote app| tts
+  owner -->|remote app| hub
   classDef person fill:#08427b,color:#fff,stroke:#052e56
   classDef system fill:#1168bd,color:#fff,stroke:#0b4884
   classDef ext fill:#999999,color:#fff,stroke:#6b6b6b
   class owner person
   class sys,esp system
-  class unit,app,graf,idb,tts ext
+  class unit,app,graf,idb,tts,hub ext
 ```
 ````
 
@@ -94,15 +97,22 @@ flowchart TB
   - *Interface:* {term}`LoRaWAN` uplinks from the satellite's RAK3172 module (ports 2, 3, 4: raw frames,
     charger readings, energy counters) through The Things Network's gateways; the owner's phone reads
     them from its {term}`Storage Integration` while no router runs in the van
-  - *Direction:* write only from here; the only downlink acted on is the setup's key transfer (FPort 12)
+  - *Direction:* uplinks from here; two downlinks are acted on: the setup's key transfer (FPort 12) and
+    sealed heater and camping-mode commands (FPort 20)
+- **Remote hub** (optional)
+  - *Interface:* the owner's MQTT broker; the satellite publishes its sealed state and takes sealed
+    commands ({doc}`howto-remote-hub`)
+  - *Direction:* read and write
 - **Remote app** (`R_UI_REMOTE_APP`)
   - *Interface:* the same web UI built as a static site (`tools/build_remote.py`, published at
     `https://open-california.github.io/`) with `window.OC_REMOTE` set. It is a static client of The Things
-    Stack and never of the router, the Pi or the satellite: its page policy allows calls only to
-    `*.thethings.network` and `*.thethings.industries`, and its code refuses every `/api/` call. It sets a
+    Stack and, when set up, of the owner's remote hub, and never directly of the router, the Pi or the
+    satellite: its page policy allows calls only to `*.thethings.network`, `*.thethings.industries` and
+    the hub's broker, and its code refuses every direct `/api/` call. Over LoRa it sets a
     van up with a full-rights key that it deletes afterwards and reads the uplinks with a read key
     ({doc}`howto-lora-remote-setup`)
-  - *Direction:* read only, plus the one-time key-transfer downlinks (FPort 12) of the setup
+  - *Direction:* read, plus sealed commands over the hub or LoRa and the one-time key-transfer downlinks
+    (FPort 12) of the setup
 - **Owner**
   - *Interface:* web UI (`--web`, port 8088 on buspi), CLI, guided pairing wizard
   - *Direction:* both
@@ -302,7 +312,7 @@ side and the control path are proven on a Linux host build against a fake unit, 
 real CoreS3 against the Bumble mock unit, and the satellite is bonded to the real camper unit
 alongside buspi. Like the app, it subscribes and reads only the functions of the unit's vehicle
 variant. It sends calictl's frames for the cooler, camping mode, lighting, air heater and energy
-mode (live-verified on the real unit so far: cooler, lighting, wake-up light and
+mode (live-verified on the real unit so far: cooler, lighting, air heater, wake-up light and
 {term}`door contact`), runs the same water guard as calictl, and answers a write whose link
 dropped after the frame went out as *unconfirmed*. It holds its link while the van is parked
 with camping mode on, because its NimBLE keeps a {term}`GATT server` that answers the unit's ATT
@@ -616,9 +626,9 @@ block or a quality goal.
 
 ### Quality gates in CI
 
-The required checks are `test` on Python 3.11, 3.12 and 3.13, `pre-commit`, `no-vendor-material`,
-`install-script`, `docs`, `codec-parity`, `gui-e2e`, `firmware-host-e2e`, `firmware-build` and
-`firmware-qemu`. Coverage on `calictl/` is a ratchet that is only ever raised. The full list and
+The required checks are `ci-ok`, `CodeRabbit` and `docs-touched`. `ci-ok` fails when any job of `ci.yml`
+except `pairing-real-stack` and `ios` failed or was cancelled, so it covers the tests on every Python
+version, `pre-commit`, `docs`, `codec-parity`, `gui-e2e` and the firmware jobs. Coverage on `calictl/` is a ratchet that is only ever raised. The full list and
 what each job proves is in [simulation and testing](https://ckeller42.github.io/open-california/simulation-and-testing.html).
 
 ## 11. Risks and technical debt

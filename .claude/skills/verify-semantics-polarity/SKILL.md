@@ -49,7 +49,7 @@ Do this whenever you touch an interpretation in `calictl/semantics.py`, or when
 4. **Encode the finding in code**, not a comment: the `semantics.interpret` logic must apply the
    real polarity/combination. Add a derived field for combined signals (like `usb_powered`).
 5. **Record provenance**: update `docs/business-logic/signals.md` + `evidence-ledger.md` (tier:
-   DECOMPILE vs CAPTURE vs SCREEN), and supersede any now-wrong `inferred/UNVERIFIED` claim. The
+   DECOMPILE vs CAPTURE vs DEVICE), and supersede any now-wrong `inferred/UNVERIFIED` claim. The
    `finding-artifact-sync` hook will remind you of the other artifacts (GUI labels, dashboard).
 6. **Add a test** pinning the corrected polarity so it can't silently regress.
 

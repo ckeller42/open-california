@@ -63,6 +63,8 @@ satellite) keeps all help text in one table, `HELP` in `app.js` (English), with 
 |---|---|
 | Vehicle (overview) | [documentation home](index.md) |
 | Device status | [ESP32 satellite firmware](firmware.md) |
+| Satellite settings | [ESP32 satellite firmware](firmware.md) |
+| WiFi setup | [ESP32 satellite firmware](firmware.md) |
 | Cooler | [cooler and air heater business logic](https://ckeller42.github.io/open-california/business-logic/cooler-airheater.html) |
 | Camping mode | [auto camper mode](https://ckeller42.github.io/open-california/business-logic/auto-camper-mode.html) |
 | Lighting, Energy, Roof | [lighting, energy, water, roof business logic](https://ckeller42.github.io/open-california/business-logic/lighting-energy-water-sat-roof.html) |

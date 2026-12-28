@@ -280,6 +280,13 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.test_diagram_reqs
 ```
 
+## CI gate
+
+```{eval-rst}
+.. autofunction:: tests.test_ci_workflow.test_ci_ok_waits_for_every_required_job
+.. autofunction:: tests.test_ci_workflow.test_ci_ok_runs_always_and_fails_on_failure_or_cancelled
+```
+
 ## Cross-language codec
 
 ```{eval-rst}
@@ -384,6 +391,8 @@ traceability is generated from the source, not maintained separately.
 .. automodule:: tests.firmware.test_lora_scenarios
 .. automodule:: tests.firmware.test_hil_plumbing
 .. automodule:: tests.firmware.test_hub
+.. automodule:: tests.firmware.test_hub_run
+.. automodule:: tests.test_hub_topics
 .. automodule:: tests.test_gen_lora_dict
 .. automodule:: tests.test_lora_setup_js
 .. automodule:: tests.test_ttn_js

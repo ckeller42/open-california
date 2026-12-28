@@ -22,7 +22,7 @@ ssh buspi 'cd ~/open-california && git checkout main && git pull --ff-only && \
 Never `git checkout <sha>` on buspi (detached HEAD trips other sessions); verify with `git log -1` and `curl -s localhost:8088/api/state`.
 
 The restart/stop/start of `calictl.service` are the ONLY passwordless sudo verbs (scoped rule in
-`deploy/calictl-restart.sudoers`); every other `sudo` (editing `/etc/buspi/*.env`, installing
+`calictl/deploy/calictl-restart.sudoers`); every other `sudo` (editing `/etc/buspi/*.env`, installing
 files) still prompts for the box password.
 
 ## Live read / actuate loop (direct calictl run on buspi)
@@ -89,7 +89,7 @@ ssh -t buspi 'sudo sed -i "/^CALICTL_ADDR=/d" /etc/buspi/calictl.env && sudo -n 
 - buspi can drop off the network (travel router); if `ssh buspi` times out, try the Tailscale
   IP, and if still down, report and wait rather than retrying forever.
 - The APK lives at `buspi:~/apks/de.volkswagen.CaliforniaOnTour.apk` (gitignored source).
-- `sudo` on buspi needs the box password EXCEPT restart/stop/start of `calictl.service` (passwordless, scoped `deploy/calictl-restart.sudoers`); secrets in `/etc/buspi/*.env` (root, 0600).
+- `sudo` on buspi needs the box password EXCEPT restart/stop/start of `calictl.service` (passwordless, scoped `calictl/deploy/calictl-restart.sudoers`); secrets in `/etc/buspi/*.env` (root, 0600).
 - Grafana dashboards don't auto-update; push from buspi with `calictl/deploy/push_dashboard.py`.
 - The web UI **can** be served over **HTTPS on the tailnet** via `tailscale serve` (proxying
   `127.0.0.1:8088`) at `https://<pi-name>.<tailnet>.ts.net/` — tailnet-only, valid LE cert,

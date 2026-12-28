@@ -47,13 +47,15 @@ Products are computed in 64 bits. In the formulas below, $[x]_0$ is $x$, or 0 wh
 
 ## Inputs
 
-`thermostat_run.c:inputs` fills one `cali_thermo_in_t` for each step.
+`thermostat_run.c:inputs` fills one `cali_thermo_in_t` for each step. The settings `ref`, `backup`
+and `out` each hold the alias of the Govee that the owner selects on the thermostat card. The alias
+itself can be any name.
 
 | Input | Source | Meaning |
 |---|---|---|
-| `ref` | the Govee with the alias `ref` (`temp_c`) | the reference thermometer: the controller regulates on it |
-| `backup` | the Govee with the alias `backup` | the controller uses it while the reference has no valid reading |
-| `out` | the Govee with the alias `out` | the outside thermometer for the feed-forward (only with `outside_on`) |
+| `ref` | the Govee selected as *Regulate on* (`temp_c`) | the reference thermometer: the controller regulates on it |
+| `backup` | the Govee selected as *Backup* | the controller uses it while the reference has no valid reading |
+| `out` | the Govee selected as *Outside* | the outside thermometer for the feed-forward (only with `outside_on`) |
 | `heater`, `heater_age_ms` | the stored 1702 frame and its age | the heater state and level |
 | `link_ready` | `cali_session_ready()` | the session can send |
 | `camping_on`, `shore_on` | 1202 `State` = 1; 1602 `StateLandAfs` = 1 or 2 | the entry check "camping mode or shore power" |

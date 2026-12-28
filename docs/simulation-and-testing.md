@@ -27,7 +27,7 @@ for how strongly each fact is proven.
 | App lab (`tools/applab/`) | the **vendor Android app** in an emulator against the fake unit | that the fake behaves like the unit *as the app sees it*, and app-vs-calictl frame diffs | manual (local only) |
 | Real phone vs real unit (`.claude/skills/phone-app-lab`) | the **vendor app on the owner's phone** driving the **real unit**, Android HCI snoop pulled over adb from buspi | the app's real frames, the unit's replies, pushes and link behaviour (captured on the wire, app 5.4.0) | manual (owner at the van; snoops stay on buspi, not committed) |
 | App recordings (`tests/vectors/app/`) | the real app's recorded GATT steps and writes, per scenario and APK version (12 committed) | that calictl's frames equal the app's — whole frame for every function but the roof | `test` |
-| C codec parity (`csrc/`) | the C port of the codec and three decision ports | Python and C produce identical results | `codec-parity` |
+| C codec parity (`csrc/`) | the C port of the codec and two decision ports | Python and C produce identical results | `codec-parity` |
 | ESP control twin (`firmware/components/cali_core/control.c`) | `tests/vectors/control.json`, generated from `calictl.control` | the satellite plans the same gates, frames and commits as calictl, byte for byte; the write allow-list is exactly the five control chars | `codec-parity`, `test` |
 | ESP firmware, pure C (`tests/firmware/test_*_fake.py`, `test_http_core.py`, `test_web_handlers.py`, …) | scripted fake transports and sockets | the pairing/WiFi state machines, the session + control sequencer, the HTTP core and endpoints on any host | `test` |
 | ESP firmware, host tier (`tests/firmware/test_*_e2e.py`) | `cali-host` on upstream NimBLE (Linux) + the Bumble fake unit + a scripted fake WiFi | pairing, reads, the heartbeat, the setup flow, the live UI in Chromium, and the control path end to end (every app-recorded action byte-exact at the fake unit) | `firmware-host-e2e` |
@@ -361,14 +361,14 @@ The satellite's writes are proven in a ladder, each rung closer to hardware
    action byte-exact at the unit with the commit spacing, console `set`, the transport choke point
    probed directly, `403`/`409`/`502`, the heartbeat through commands. `test_web_e2e.py` adds the
    UI: a fridge toggle and a wake-up edit in Chromium land at the fake unit; the roof greyed. `tests/e2e/
-   test_satellite.py` pins the same UI over a stub firmware on every platform (CI `test`).
+   test_satellite.py` pins the same UI over a stub firmware on every platform (CI `gui-e2e`).
 6. **CoreS3 bench** — `tools/esplab_control_walk.py` against the fake unit on a dongle, the same
    walker as rung 5: every app-recorded case byte-exact at the mock, the app's wake-up edits
    included, no `1401`, `403` over the real hotspot, the UI toggle and a wake-up card edit from
    Chromium with and without a latched config (the second as the REQUEST_CONFIG pull, then the
    frame) ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)).
 7. **The real unit** — the satellite is bonded to the real unit (from its console) and its
-   cooler power, lighting, wake-up and door-contact commands land there (live-verified,
+   cooler power, air heater, lighting, wake-up and door-contact commands land there (live-verified,
    [evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). The bytes are calictl's, and the real app's identical frames, cooler
    `State=3` included, are accepted by the real unit.
 
@@ -445,6 +445,7 @@ clean state after the boot. If `flash.sh` fails after the erase, the board stays
 | `ci.yml` `codec-parity` | every PR and push to `main` | C header and vector `--check` (codec, control twin), the codec/ports parity test modules and `tests/firmware/test_control_parity.py` with `gcc` |
 | `ci.yml` `firmware-host-e2e` *(filtered: `host_e2e`)* | a PR that changes `firmware/`, `csrc/`, `protocol/`, `calictl/`, `tools/`, `tests/firmware/`, `tests/vectors/`, the requirements or `pyproject.toml`; every push to `main` | `tests/firmware` in 3 groups of about equal run time (`firmware-host-e2e-split`, pytest-split over the committed `tests/firmware/.test_durations`; a test missing from it counts with the average time, so refresh it with `--store-durations` after big changes), each on its own runner with 4 xdist workers, each test file of a group whole on one worker; `firmware-host-e2e` itself only collects the three results. `firmware/host/_deps` (NimBLE, Mbed TLS) comes from the Actions cache. Locally `tools/ci.sh firmware` runs it in one go: the NimBLE-Linux host build against the Bumble fake unit — pairing, session, WiFi/web, the control path (`test_control_e2e.py`) and the live UI in Chromium (`test_web_e2e.py`) |
 | `ci.yml` `firmware-build` / `firmware-qemu` *(filtered: `firmware`)* | a PR that changes `firmware/`, `csrc/`, `protocol/`, `tools/check_fw_build.py` or the QEMU test; every push to `main` | the release esp32s3 image compile-only (artifact with `flasher_args.json`) / the QEMU variant booted in Espressif's QEMU (boot, NVS, OTA, the flash log). Both compile through ccache (`CCACHE_COMPILERCHECK=content`); a PR starts from the newest cache, while the release build of a push to `main` compiles from scratch and only saves its cache |
+| `ci.yml` `firmware-sim` *(filtered: `firmware`)* | as `firmware-build` | coresim's own tests (`sim/tests`), then `test_lora_esp_sim.py` and `test_lora_scenarios.py`: `lora_esp.c` and the display's AXP2101 read against the fake RAK3172, AW9523 and AXP2101; fails on a skip |
 | `ci.yml` `ios` | a PR that changes `ios/`, `Package.swift`, the C sources the Swift package links, `tests/vectors/`, `calictl/webui/semantics*.js`, `tools/swift_needs.py` or `ci.yml` (`changes` decides), and a push to `main` with such a change | on the `xcode-27` image with Xcode 27.2: `gen_c_dict --check`, `swift test` (plain, ASan, UBSan), the app's unit, snapshot and UI tests on the iPhone 17 simulator (iOS 27.0), then SwiftLint and swift-format (also after a failed test); not a required check |
 | `ci.yml` `coverage-badge` | push to `main` only | the coverage badge JSON, committed to the `badges` branch |
 | `ci.yml` `firmware-release` | push to `main` only | uploads the built firmware (`cali_fw.bin`, `manifest.json`, the first-flash `cali_fw_full.bin`) to the `esp-latest` prerelease |
@@ -505,7 +506,7 @@ GH->>DT: pull_request (also on an edited description)
 DT->>DT: tools/docs_touched.py: runtime change without docs and without "Docs: n/a"
 GH->>R: Claude review (claude-code-review.yml), CodeRabbit (.coderabbit.yaml)
 R-->>GH: review comments
-Note over GH: which checks the merge requires is branch protection, not in the repository (inferred: ci-ok and docs-touched)
+Note over GH: the branch ruleset requires ci-ok, docs-touched and CodeRabbit
 D->>GH: merge
 GH->>CI: push to main: every job but docs, ios only when ios/ changed, plus firmware-release and coverage-badge
 ```

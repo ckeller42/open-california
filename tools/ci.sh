@@ -17,7 +17,7 @@
 # Only GitHub runs: `install-script` (sh -n + shellcheck install.sh), `firmware-build` + `firmware-qemu` (ESP-IDF container),
 # `pairing-real-stack` (real BlueZ in a VM, tests/realstack/vm.sh; not a required check), and the
 # push-to-main workflows: docs.yml (the same build + Pages deploy) and screenshots.yml
-# (re-renders docs/screenshots and commits them to main with [skip ci]), and images.yml (builds +
+# (re-renders docs/screenshots and commits them to the `screenshots` branch), and images.yml (builds +
 # smoke-tests the oc-linux / oc-docs images on PRs that touch them; publishes them to GHCR from main).
 #
 # `tools/ci.sh docs` runs ci.yml's `docs` job locally in Docker (doxygen + sphinx -W site build;

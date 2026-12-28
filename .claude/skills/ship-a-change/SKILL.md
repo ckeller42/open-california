@@ -45,8 +45,7 @@ tools/ci.sh linux
 ~/Library/Python/3.13/bin/pre-commit run --hook-stage manual gitleaks-dir --all-files
 # 3) docs: sphinx -W (an unbalanced ``literal`` in a docstring fails the docs job; sphinx is
 #    not installed on the Mac)
-docker run --rm --platform linux/amd64 -v "$PWD":/repo -w /repo python:3.13 bash -c \
-  'set -euo pipefail; pip install -q -r docs/requirements.txt; python -m sphinx -b html -W --keep-going docs /tmp/out 2>&1 | grep -iE "warning|error|build succeeded"'
+tools/ci.sh docs
 ```
 
 CI job logs are unreadable until the whole run completes (`gh run view --log` says "still in
@@ -162,7 +161,7 @@ table, `ota_data_initial.bin`, app at `ota_0`; NVS untouched). Link timing over 
 | Mistake | Fix |
 |---|---|
 | Plain `--force-with-lease` → "stale info" | Explicit lease `=BRANCH:<remote sha>` |
-| `flash_ci.sh main` | Run id of the merge commit; the `[skip ci]` screenshot commit cancels/supersedes it and `main` flashes the previous build |
+| `flash_ci.sh main` | Run id of the merge commit: `main` picks the latest successful run, which is the previous build until this merge's run is green |
 | OTA before `firmware-release` finished | The manifest still names the previous merge (`up_to_date` / old sha); wait for the job, then install |
 | UI change, bundle not regenerated → ESP serves old UI | Regenerate `app_bundle_gen.h` (`gen_c_dict`); `--check` it |
 | Mutation check against the source, not the regenerated bundle | Break → regenerate → watch the test fail |
@@ -171,7 +170,6 @@ table, `ota_data_initial.bin`, app at `ota_0`; NVS untouched). Link timing over 
 | CodeRabbit check "pass" | Often means skipped (rate limit); look for its review, re-trigger |
 | Local gate green, CI `test`/`pre-commit`/`docs` red | A CI-only gate: gcc `-Werror`, `sphinx -W` (section above) |
 | `ota_deploy.sh main` right after a merge | `firmware-release` must finish first (the manifest still names the previous merge) |
-| `ota_deploy.sh main` waits for ever | `main`'s head is the `[skip ci]` screenshot commit: no release names it. Pin the merge sha: `ota_deploy.sh <merge-sha7>` |
 | Merged while a check was still pending | Gate the merge on `jq -e 'all(pass\|skipping)'` (Quick reference), not on a printed count |
 | Pushed, then pre-commit reformatted | Run pre-commit and check `git status` before the push; amend, push again |
 | Promoting a sha whose CI artifact expired (> 90 d) | `esp-stable.yml` fails loudly; re-run that commit's `main` CI or promote a newer sha |

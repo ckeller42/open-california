@@ -17,7 +17,7 @@ from buspi, so nobody has to be at the van.
 
 ## 1. Live check after every OTA (owner rule: verified vs owed)
 
-1. `device.fw` is the merge sha, `ota.state` `idle`, `link.up` true, `wifi.mode` `station`, uptime past 60 s (the build marked itself valid).
+1. `device.fw` is the merge sha, `ota.state` `idle`, `link.up` true, `wifi.mode` `station`, `device.ota.verify` `valid` (camper link up once, or 15 min without an advertising unit; `pending` = not confirmed yet).
 2. Exercise the changed feature on the **real** satellite and unit, not the stub: open the screen at 390 px (Playwright from a Mac on the van LAN or via busnet), tap only what the change touched, read the result back from `/api/state` or the unit.
 3. Screenshots: the scratchpad or `.playwright-mcp/` (gitignored). A Device-status shot shows the unit's MAC: never post or commit it.
 4. Report two lists to the owner: **verified live** and **still owed** (needs ignition, a sunny day, the owner's phone, …). Never call untested behaviour done.
@@ -39,7 +39,7 @@ python3 ~/open-california/tools/esplab/esp_cmd.py /dev/ttyACM0 --tail 120       
 ## 3. External BLE sensors
 
 - Setup: `tools/esplab/sensors_setup.sh [http://<esp>]` on buspi. It turns the experimental flag on, adds the Victrons with their keys from `/etc/vedirect-influx/*_key.txt` (POST body only, never argv or output) and the strongest Govee.
-- Names: the alias set on the ESP is the only name. The sensors broadcast none. A default alias equals the type id and shows no prefix in the UI.
+- Names: the owner sets an alias and an optional display `name` on the ESP; the UI shows the name, else the alias. The sensors broadcast none. A default alias equals the type id and shows no prefix in the UI.
 - Check: `ext` in `/api/state` (each entry has `type` and `age_s`); compare with buspi's own readers in Influx. Readings taken a moment apart differ slightly under load.
 
 ## 4. The soak gate before promoting esp-stable

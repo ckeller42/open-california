@@ -9,23 +9,13 @@ description: Use when changing the look, naming or translation of any Open Calif
 
 Open California has **one product shown through several surfaces**: the web UI (served by
 calictl on buspi **and** bundled into the ESP, `calictl/webui/`), the ESP firmware's own display
-strings (`firmware/web/strings.json`), and the native iOS app (`ios/App/`, branch `ios-app`,
-draft PR #477). They must read as the same product: the same words, the same German, the same
+strings (`firmware/web/strings.json`), and the native iOS app (`ios/App/`). They must read as the same product: the same words, the same German, the same
 icons, the same tiles in the same order.
 
 **Core rule: a shared concept has ONE canonical English wording and ONE German translation, and
 one visual token. When you change it on one surface, change the shared source and the other
 surface in the same PR.** The surfaces are built in different languages (un-built JS, C, SwiftUI),
 so nothing enforces this for you except the guards below and this skill.
-
-**Cross-branch reality (until `ios-app` merges):** the iOS source (`ios/App/`) lives only on the
-`ios-app` branch (draft PR #477, which stays a draft). A web-UI or firmware change branches from
-`main`, where `ios/App/` does not exist, so it **cannot** edit the iOS strings or run the iOS
-checks in the same commit — "same PR" is the end state, not today's mechanics. Until `ios-app`
-merges: in the `main`-based PR, record the matching iOS change (the exact EN wording, the German,
-the placeholder) under an **"iOS alignment"** heading in the PR body, and make that change on
-`ios-app` so the two land together in intent; whoever advances `ios-app` reconciles it against
-those notes. The web↔iOS parity guard (see Target) can only run on `main` once `ios/App/` is there.
 
 The iOS app is native SwiftUI (requirement `R_IOS_LOOK`), **never** a `WKWebView` of the web UI —
 Siri intents, BLE-direct control and Dynamic Type all depend on it being native. "Same look" is
@@ -41,10 +31,9 @@ Both the web UI and iOS already key strings **by the English source string**:
 | iOS | the `LocalizedStringResource` literal | `ios/App/Localizable.xcstrings` | the English string |
 | ESP display | `firmware/web/strings.json` `{id: {en, de}}` → `strings_gen.h` | same file | a symbolic id |
 
-So web and iOS **can** share directly — same key scheme — but today they have **drifted**: of
-~270 strings each, only ~21 match. Same concept, different English ("Refrigerator box" vs
-"Cooler"/"Kühlbox"), and different placeholders (web `{n}` / `{amb}` named, iOS `%@` / `%lld`
-positional). That drift is the problem this skill exists to stop.
+So web and iOS **can** share directly — same key scheme — but today they have **drifted**: only
+126 of the iOS app's 315 keys also exist in the web's 688, and the placeholders differ (web `{n}` /
+`{amb}` named, iOS `%@` / `%lld` positional). That drift is the problem this skill exists to stop.
 
 **Target (single source of truth, not yet built — see Status):** one canonical bilingual
 vocabulary file in the `{id: {en, de}}` shape of `firmware/web/strings.json`, extended with a
@@ -71,8 +60,8 @@ Take words from the unit's own display, never invent them (the app's `.cvr` tabl
 - camper unit · Camper-Einheit (never "Gerät") · satellite · Satellit
 - pair/koppeln · pairing · Kopplung · connect/verbinden = WiFi only · live · live · offline · offline
 - Cooler · Kühlbox · Camping mode · Campingmodus · Lighting · Beleuchtung · Air heater · Luftstandheizung
-- Water · Wasser · Fresh water · Frischwasser · Grey water · Grauwasser · Second battery · Zweitbatterie
-- Energy · Energie · Pop-top roof · Aufstelldach · Vehicle · Fahrzeug
+- Water · Wasser · Fresh water · Frischwasser · Waste water · Grauwasser · Second battery · Zweitbatterie
+- Energy · Energie · Pop-up roof (web screen title: Roof) · Aufstelldach · Vehicle · Fahrzeug
 - Immediate heating · Sofortheizen · Continuous heating · Dauerbetrieb · Quiet mode · Flüstermodus
 - Normal · Normal · Closed · Geschlossen · inactive · inaktiv
 - Fresh {n}% · measured {t} ago → Frisch {n}% · vor {t} gemessen
@@ -141,7 +130,7 @@ images) so they are identical and evolve together.
 | Water | `drop` | amber + `exclamationmark.triangle` when held |
 | Energy | `bolt.batteryblock` | |
 | Vehicle | `car` | |
-| Pop-top roof | — | **no SF Symbol** — import the web's `Aufstelldach` SVG |
+| Pop-up roof | — | **no SF Symbol** — import the web's `Aufstelldach` SVG |
 | Logo van | — | import the web van logo SVG (`docs/assets/logo.svg`) |
 
 ## Alignment checklist (every UI PR)
@@ -159,7 +148,7 @@ images) so they are identical and evolve together.
 
 ## Status (2026-11-06)
 
-- Documented here: tokens, layout, icon map, glossary, the drift finding (21/270 shared).
+- Documented here: tokens, layout, icon map, glossary, the drift finding (126 of 315 iOS keys shared).
 - **Not yet built:** the canonical vocabulary file + the generators + the web↔iOS parity guard,
   and the iOS single-page home (the web is single-page; iOS was a 4-tab layout, being rebuilt to
   this). These are the next steps; this skill is the spec they build to.

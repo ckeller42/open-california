@@ -127,6 +127,7 @@ def test_cmd_counter_restarts_with_a_new_key():
 
     .. test:: the LoRa command counter restarts with a new data key
        :id: T_FW_LORA_CMD_REKEY
+       :links: R_FW_REMOTE_HUB
     """
     new = "ff" * 16
     assert _run("kvset lora_cmd_ctr 0009", CTR0, _cmd(_seal(1, 1), new), _cmd(_seal(1, 1))) == [

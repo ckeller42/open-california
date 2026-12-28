@@ -30,12 +30,22 @@ def needs(job):
 
 
 def test_ci_ok_waits_for_every_required_job():
+    """
+    .. test:: ci-ok needs every ci.yml job except pairing-real-stack and ios
+       :id: T_CI_OK_NEEDS
+       :links: R_CI_GATE
+    """
     assert "ci-ok" in JOBS
     assert set(NOT_REQUIRED) <= set(JOBS) | {"ios"}, "stale entry in NOT_REQUIRED"
     assert needs("ci-ok") == set(JOBS) - set(NOT_REQUIRED)
 
 
 def test_ci_ok_runs_always_and_fails_on_failure_or_cancelled():
+    """
+    .. test:: ci-ok always runs and fails when a needed job failed or was cancelled
+       :id: T_CI_OK_FAILS
+       :links: R_CI_GATE
+    """
     job = JOBS["ci-ok"]
     assert job["if"] == "always()"
     script = "".join(str(step.get("run", "")) + str(step.get("env", "")) for step in job["steps"])

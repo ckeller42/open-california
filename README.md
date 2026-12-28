@@ -60,7 +60,7 @@ several Bluetooth clients at once, so you can run both, and keep the vendor app.
 | **Best for** | a small box that runs by itself | history, dashboards and scripts |
 | **Web UI** | yes | yes |
 | **Controls** | fridge, camping mode, lights, air heater, energy mode | the same, and everything else the unit accepts |
-| **History** | log on a microSD card | InfluxDB and [Grafana](calictl/deploy/GRAFANA.md) dashboards |
+| **History** | log on a microSD card or in its own flash | InfluxDB and [Grafana](calictl/deploy/GRAFANA.md) dashboards |
 | **Extras** | sensors, cabin thermostat, remote access | command line, HTTP API |
 | **Start here** | [Set up a new satellite](https://ckeller42.github.io/open-california/howto-esp-first-flash.html) | [Raspberry Pi setup](https://ckeller42.github.io/open-california/raspberry-pi-setup.html) |
 
@@ -106,7 +106,7 @@ needs only USB-C power and works **without a Raspberry Pi**.
 |---|---|---|
 | **[Cabin thermostat](https://ckeller42.github.io/open-california/thermostat-controller.html)** (experimental) | holds the cabin at a target temperature by regulating the air heater; off until you switch it on and confirm | an installed air heater and a Govee thermometer |
 | **[Sensors](https://ckeller42.github.io/open-california/firmware.html#external-sensors-r-fw-sensors)** | solar power and yield, battery voltage and temperature; room temperature and humidity | Victron SmartSolar or Battery Sense; Govee thermometer |
-| **[SD log](https://ckeller42.github.io/open-california/firmware.html#sd-log-r-fw-sd-log)** | records every reading; a Pi can fill the gaps in its history from it | a microSD card |
+| **[SD log](https://ckeller42.github.io/open-california/firmware.html#sd-log-r-fw-sd-log)** | records every reading; a Pi can fill the gaps in its history from it | nothing; a microSD card gives a much longer log |
 | **[LoRa](https://ckeller42.github.io/open-california/howto-lora-remote-setup.html)** | shows batteries, water, solar and fridge on your phone from anywhere, with no internet in the van | the LoRa module and a Things Network gateway in reach |
 | **[Remote hub](https://ckeller42.github.io/open-california/howto-remote-hub.html)** | shows the van on your phone from anywhere and switches the heater and camping mode | WiFi in the van or LoRa, and accounts at EMQX and Cloudflare |
 | **[Pi wake](https://ckeller42.github.io/open-california/firmware.html#pi-wake-r-fw-pi-wake) and [shutdown](https://ckeller42.github.io/open-california/firmware.html#pi-halt-r-fw-pi-halt)** | starts the Pi with the ignition and shuts it down after parking or on a low battery | three wires to the Pi |

@@ -178,10 +178,12 @@ To remove everything, do both and then delete the device and the application in 
   can read every van in the same application, and its command key can send to each of them. Keep
   each van in an application of its own, or give such a phone only to people who may see all of
   these vans.
-- The data is read only. The remote app sends no commands to the van. Its only messages to the van
-  are the one-time key transfer of the setup.
+- Without a remote hub, the data is read only: the app's only messages to the van are the one-time key
+  transfer of the setup. With the [remote hub](howto-remote-hub.md) set up, the app can also switch
+  the heater and camping mode on or off over LoRa.
 - The Things Network has a fair use policy: a device may use about 30 seconds of uplink airtime
-  and receive 10 messages a day. The app sends at most 8 setup messages to the van in 24 hours.
+  and receive 10 messages a day. The app sends at most 8 messages to the van in 24 hours, setup
+  messages and commands together.
 - The remote app needs a network connection. It opens offline and shows the last data with its age.
 - Without a remote hub on the phone, all values come over LoRa and can be hours old. The app says so
   above the values. To see live data, tap **Scan the van's code** there and scan the van's hub code

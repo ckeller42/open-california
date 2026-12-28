@@ -709,6 +709,7 @@ def test_water_pushes_1302_only_on_a_measured_change():
 
     .. test:: Water notifies only on a measured change, never while unpowered
        :id: T_MOCK_WATER_PUSH_ON_CHANGE
+       :links: R_FAKE_UNIT_FIDELITY
     """
     u = _armed_unit(
         water={
@@ -852,6 +853,7 @@ def test_only_one_client_holds_the_connection_slot():
 
     .. test:: A second client is refused while the slot is held
        :id: T_MOCK_SINGLE_CONNECTION_SLOT
+       :links: R_FAKE_UNIT_FIDELITY
     """
     import asyncio
 

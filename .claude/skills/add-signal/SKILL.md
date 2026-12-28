@@ -18,7 +18,8 @@ See `docs/architecture.md`.
 2. **Catalog it** in `protocol/signals.yaml` (hand-edited; `python3 -m tools.audit_signals --seed` stubs
    new fields): `decision:
    surface` needs a `name:`; `decision: omit` needs a `reason:`. Keys must exactly match the
-   dictionary fields (both directions — no stale entries).
+   dictionary fields (both directions — no stale entries). Then regenerate the pages built from it:
+   `python3 -m tools.gen_signal_matrix --out docs/protocol/signal-matrix.md` and `python3 -m tools.gen_features`.
 3. **Emit it** from the function's interpreter in `calictl/semantics.py` under the catalog
    `name`. If the UI reads it, mirror it in `calictl/webui/semantics.js` and run `python3 -m tools.gen_semantics_vectors` (the ESP bundle: `tools.gen_c_dict`). Verify polarity against `ui/screens/*.yaml` / the decompiled getter when the app
    setter is inverted or combined (this is how the camping-lights inversion was missed).
