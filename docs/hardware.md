@@ -232,6 +232,44 @@ the bare readback. See the lighting section of
 - **Radio:** its own NimBLE stack and bond to the unit, next to the Pi's; WiFi for its web UI.
 - **Details:** {doc}`firmware`, {doc}`howto-esp-standalone`.
 
+## Outside thermometer
+
+An optional Bluetooth thermometer shows the outside temperature and humidity on the Vehicle screen,
+and can serve as the cabin thermostat's *Outside* thermometer. The satellite reads it without a
+connection; set it up as described in
+[External sensors](firmware.md#external-sensors-r_fw_sensors).
+
+The reference van uses the **GoveeLife Outdoor Portable Thermo-Hygrometer, model H5171** (it
+advertises as `GV5171`). According to the
+[manufacturer's product page](https://us.govee.com/products/products-govee-outdoor-thermo-hygrometer):
+
+| Property | Value |
+|---|---|
+| Protection | IP65: rain is fine, immersion is not |
+| Accuracy | ±0.3 °C, ±3 % humidity |
+| Highest temperature | 60 °C (140 °F) |
+| Bluetooth range | 60 m without obstacles |
+| Battery life | up to a year |
+| Size | 6.3 × 3.5 × 2.3 cm |
+
+**Where to mount it:** at the rear end of the awning, in the gap between the awning and the pop-up
+roof, strapped down next to the awning bracket.
+
+![Simplified 3D model of the van seen from the rear left: the thermometer, in orange, sits at the rear end of the awning between the awning and the pop-up roof](assets/outside-thermometer-position.jpg)
+
+The model is simplified; the thermometer is orange only to make it visible. On the van it looks like this:
+
+![The black thermometer, circled in red, strapped down between the awning bracket and the white pop-up roof](assets/outside-thermometer-mount.jpg)
+
+```{warning}
+Nothing may get between the pop-up roof and its seal. Fasten the thermometer and its strap so that
+they cannot slip, then open and close the roof once while you watch that spot.
+```
+
+Direct sun and a van that is still warm from the drive or the heater can make the reading too high.
+The metal body of the van shortens the Bluetooth range: check that the satellite hears the thermometer
+before you fasten it for good.
+
 ## Sinks
 
 Grafana over InfluxDB, fed by the daemon on the Pi that owns its BLE link to the unit; the daemon
