@@ -1525,7 +1525,7 @@ button). A **new** board gets `cali_fw_full.bin` (the merged image `firmware-bui
 
    Every ``esp-latest`` and ``esp-stable`` release carries ``cali_fw_full.bin``, the merged image
    (bootloader, partition table, otadata and app) that is written at ``0x0``. A new board gets it over
-   USB from a Chromium browser with esptool-js, or with ``esptool write_flash 0x0``, with no toolchain.
+   USB from a Chromium browser with esptool-js, or with ``esptool write-flash 0x0``, with no toolchain.
    The image erases NVS, so it is only for a new or wiped board. After the reset the board boots
    without a saved WiFi and shows the setup hotspot QR (``R_FW_WIFI_PROVISION``).
 
@@ -3141,7 +3141,7 @@ within seconds; a downlink that switches camping mode on (and with it the router
   hint to hold the screen for 3 seconds and scan the code with the remote app). "Forget LoRa" asks in the
   page, then posts `POST /api/lora`; the box disappears because the switch is off. The device stays
   registered at The Things Network until the owner deletes it there. The console has `lora forget`.
-- **Not yet:** the PWA source switch and its LoRa badge, the pairing of the phone, the camping-mode command, and a van test of
+- **Not yet:** the PWA source switch and its LoRa badge, the pairing of the phone, and a van test of
   antenna and coverage.
 
 ### LoRa module and setup states
@@ -3411,12 +3411,12 @@ to the sensors and never to the pairing SM or the session.
   or without `ext` (the flag off, buspi's `/api/state`), there is no card. `/api/sensors`' `type`
   is the same id.
 - **`/api/sensors`** (404 `disabled` while the switch is off): `GET` answers `configured` (per
-  sensor `id`, `type`, `alias`, `last_seen_s`, `value` or `null`, `has_key`), `seen` (per
+  sensor `id`, `type`, `alias`, `name`, `last_seen_s`, `value` or `null`, `has_key`), `seen` (per
   unconfigured advert `id`, `type`, `model`, `rssi`, and `value` for a Govee, the decode of its last
   advert, so the owner can tell sensors apart; `null` for a Victron) and `scan` (`ok` or `paused`).
-  `POST` takes one of `{"add":id,"alias"?,"key"?}`, `{"remove":id}` or `{"id":id,"alias"}` and
-  answers with the same body. Errors: `bad_alias`, `bad_key`, `key_mismatch`, `unknown_id`, `full`
-  (16 sensors), `store`. The ids are the boot-local ids above, never a MAC address.
+  `POST` takes one of `{"add":id,"alias"?,"key"?,"name"?}`, `{"remove":id}` or
+  `{"id":id,"alias"?,"name"?}` (at least one of the two) and answers with the same body. Errors:
+  `bad_alias`, `bad_key`, `bad_name`, `key_mismatch`, `unknown_id`, `full` (16 sensors), `store`. The ids are the boot-local ids above, never a MAC address.
 - **Console** (the board/QEMU probe and the host e2e's path): `sensors` prints `SENSORS {…}` (the
   `/api/sensors` object: `configured`, `seen`, `scan`); `sensors on|off` sets the flag as
   `POST /api/experimental` does; `sensors add <id> [alias|-] [key|-]` / `sensors remove <id>` answer
@@ -3425,8 +3425,8 @@ to the sensors and never to the pairing SM or the session.
 - **Setup (Satellite settings' Sensors box, EN + DE):** shown while the flag is on, it polls
   `GET /api/sensors` every 10 s (each GET kicks a window). Configured rows show the type, the {term}`alias <Sensor alias>`,
   up to three readings with their units (°C, %, V, W, kWh, A — fields without a clear unit, and a
-  Govee's own battery, are left to the shared UI) and the age, then **Rename** (an inline name field prefilled with the alias +
-  Save/Cancel; posts `{"id","alias"}`) and **Remove**, which asks in the page ("Remove <alias>?" with
+  Govee's own battery, are left to the shared UI) and the age, then **Rename** (two inline fields, prefilled: the alias
+  and the optional display name, + Save/Cancel; posts `{"id","alias"}`, plus `name` when it changed) and **Remove**, which asks in the page ("Remove <alias>?" with
   a red **Remove** + **Cancel**; no `window.confirm()`, which iOS home-screen apps and in-app
   browsers may never show). Seen rows show the type, the model, the RSSI and **Add**, which opens a
   name field (optional for the first sensor of a type — its placeholder is the type id,

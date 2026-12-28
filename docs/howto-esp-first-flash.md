@@ -49,7 +49,7 @@ cannot add it).
 
 ```
 pip install esptool
-esptool --chip esp32s3 write_flash 0x0 cali_fw_full.bin
+esptool --chip esp32s3 write-flash 0x0 cali_fw_full.bin
 ```
 
 esptool finds the board on its own. If you have several serial devices plugged in, name the port

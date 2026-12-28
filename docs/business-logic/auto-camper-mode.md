@@ -1,5 +1,8 @@
 # Auto camper mode — restore camping after you park
 
+This is the lab note: the design history and the evidence. For what the feature does on the satellite,
+read [Auto camper mode in the firmware docs](https://ckeller42.github.io/open-california/firmware.html#auto-camper-mode-r_fw_auto_camper).
+
 > **DESIGN NOTE (2026-08-19).** The original idea — *re-enable camper mode **during** an engine start
 > so USB-C stays on **through the drive*** — was **DISPROVEN on hardware.** The unit **refuses camping
 > mode while the vehicle is driven** (write returns `applied:false`, no `1202` push, and the unit's
