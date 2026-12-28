@@ -65,8 +65,11 @@ go on with section 3.
 
 ## 3. Use it and add to it
 
-- {doc}`screenshots` — the screens, and the optional sensors.
-- {doc}`thermostat-controller` — hold the cabin at a temperature (experimental, satellite only).
+- {doc}`screenshots` — the screens.
+- {doc}`howto-auto-camper` — camping mode comes back on after you park.
+- {doc}`howto-sensors` — thermometers and Victron devices (satellite only).
+- {doc}`howto-thermostat` — hold the cabin at a temperature (experimental, satellite only).
+- {doc}`howto-log-and-backup` — the satellite's log, and its settings in one file (satellite only).
 - {doc}`howto-lora-remote-setup` — read your van from anywhere, without internet in the van (satellite only).
 - {doc}`howto-remote-hub` — live values and a few commands from anywhere (satellite only).
 
@@ -107,7 +110,10 @@ What works today <features>
 :caption: Use and extend
 
 The web UI <screenshots>
-Cabin thermostat <thermostat-controller>
+Auto camper <howto-auto-camper>
+Sensors <howto-sensors>
+Cabin thermostat <howto-thermostat>
+Log and backup <howto-log-and-backup>
 ```
 
 ```{toctree}

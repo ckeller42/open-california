@@ -25,6 +25,7 @@ UI design rationale <UI-DESIGN-RATIONALE>
 Python API <api>
 ESP32 firmware <firmware>
 Firmware C API <firmware-api>
+Thermostat algorithm <thermostat-controller>
 Cross-language codec <cross-language-codec>
 ```
 

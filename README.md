@@ -86,12 +86,12 @@ needs only USB-C power and works **without a Raspberry Pi**.
   you through the pairing with the camper.
 - **Status at a glance** — the screen shows WiFi, camper link and battery, and wakes when you touch it or
   come near. The battery bridges about five hours without USB power.
-- **[Auto camper mode](https://ckeller42.github.io/open-california/firmware.html#auto-camper-mode-r-fw-auto-camper)** — the van
+- **[Auto camper mode](https://ckeller42.github.io/open-california/howto-auto-camper.html)** — the van
   drops camping mode when you start the engine; if it was on, the satellite turns it back on after you
   park.
 - **[Updates over WiFi](https://ckeller42.github.io/open-california/firmware.html#firmware-update-from-github-r-fw-ota)** — only when you ask. A new
   version that fails its self-check is not confirmed, and the next restart brings the old one back.
-- **[Settings backup](https://ckeller42.github.io/open-california/firmware.html#settings-backup-r-fw-settings-backup)** — move the settings to a
+- **[Settings backup](https://ckeller42.github.io/open-california/howto-log-and-backup.html)** — move the settings to a
   new board with one file. There you only pair with the camper and set up LoRa again.
 
 **Optional extras**
@@ -104,9 +104,9 @@ needs only USB-C power and works **without a Raspberry Pi**.
 
 | Extra | What it does | You need |
 |---|---|---|
-| **[Cabin thermostat](https://ckeller42.github.io/open-california/thermostat-controller.html)** (experimental) | holds the cabin at a target temperature by regulating the air heater; off until you switch it on and confirm | an installed air heater and a Govee thermometer |
-| **[Sensors](https://ckeller42.github.io/open-california/firmware.html#external-sensors-r-fw-sensors)** | solar power and yield, battery voltage and temperature; room temperature and humidity | Victron SmartSolar or Battery Sense; Govee thermometer |
-| **[SD log](https://ckeller42.github.io/open-california/firmware.html#sd-log-r-fw-sd-log)** | records every reading; a Pi can fill the gaps in its history from it | nothing; a microSD card gives a much longer log |
+| **[Cabin thermostat](https://ckeller42.github.io/open-california/howto-thermostat.html)** (experimental) | holds the cabin at a target temperature by regulating the air heater; off until you switch it on and confirm | an installed air heater and a Govee thermometer |
+| **[Sensors](https://ckeller42.github.io/open-california/howto-sensors.html)** | solar power and yield, battery voltage and temperature; room temperature and humidity | Victron SmartSolar or Battery Sense; Govee thermometer |
+| **[SD log](https://ckeller42.github.io/open-california/howto-log-and-backup.html)** | records every reading; a Pi can fill the gaps in its history from it | nothing; a microSD card gives a much longer log |
 | **[LoRa](https://ckeller42.github.io/open-california/howto-lora-remote-setup.html)** | shows batteries, water, solar and fridge on your phone from anywhere, with no internet in the van | the LoRa module and a Things Network gateway in reach |
 | **[Remote hub](https://ckeller42.github.io/open-california/howto-remote-hub.html)** | shows the van on your phone from anywhere and switches the heater and camping mode | WiFi in the van or LoRa, and accounts at EMQX and Cloudflare |
 | **[Pi wake](https://ckeller42.github.io/open-california/firmware.html#pi-wake-r-fw-pi-wake) and [shutdown](https://ckeller42.github.io/open-california/firmware.html#pi-halt-r-fw-pi-halt)** | starts the Pi with the ignition and shuts it down after parking or on a low battery | three wires to the Pi |

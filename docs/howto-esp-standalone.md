@@ -97,7 +97,11 @@ Don't use the first-flash file `cali_fw_full.bin` for this — it erases both.
 
 The satellite is set up. What you can add:
 
-- [The web UI](screenshots.md) shows every screen, and the optional sensors.
+- [The web UI](screenshots.md) shows every screen.
+- [Auto camper](howto-auto-camper.md) switches camping mode back on after you park.
+- [Sensors](howto-sensors.md) add thermometers and Victron devices, and with a thermometer the
+  [cabin thermostat](howto-thermostat.md).
+- [Log and backup](howto-log-and-backup.md) keeps the history and the settings.
 - [How to read your van from anywhere with LoRa](howto-lora-remote-setup.md) needs the LoRa module, but no
   internet in the van.
 - [How to set up the remote hub](howto-remote-hub.md) adds live values and a few commands from anywhere.
