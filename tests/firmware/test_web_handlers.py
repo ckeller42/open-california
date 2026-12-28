@@ -3975,6 +3975,21 @@ def test_api_hub_store_failure_is_500(web_cli):
     assert (r.status, r.json()) == (500, {"ok": False, "error": "store"})
 
 
+def test_api_hub_second_write_failure_keeps_the_old_config(web_cli):
+    """The app address is stored, then hub_cfg fails: 500, and the stored config is still the one the client runs."""
+    rs, _ = script(
+        web_cli,
+        *STATION,
+        ("POST", "/api/hub", json.dumps(HUB_CFG)),
+        "kvfailafter 1",
+        ("POST", "/api/hub", json.dumps(dict(HUB_CFG, van="van-2", app_url=OWN_APP))),
+        "kvfailafter -1",
+        ("GET", "/api/hub"),
+    )
+    assert [r.status for r in rs] == [200, 500, 200]
+    assert rs[2].json()["van"] == "van-1"
+
+
 def test_hub_state_publish_is_not_a_viewer(web_cli):
     """The hub's 30 s state publish (``?hub=1``) neither ends a rest nor counts as input, or the BLE
     link would never rest; a plain GET still is a viewer."""
@@ -4802,6 +4817,7 @@ def test_hub_app_file_never_passes_the_hub(web_cli):
 
 
 SECRET_ROUTES = [
+    ("/api/hub", json.dumps(HUB_CFG)),
     ("/api/backup", CONFIRM),
     ("/api/hub_app", CONFIRM),
     ("/api/restore", '{"format":"oc-backup/1","kv":{}}'),
@@ -4816,9 +4832,9 @@ def test_secret_routes_need_a_json_content_type(web_cli, path, body, ct):
     """A cross-site page can send a "simple" POST (text/plain, a form) without a CORS preflight; a JSON
     Content-Type forces one, which the board never answers. Anything else: 415, nothing done.
 
-    .. test:: POST /api/backup, /api/restore and /api/hub_app answer 415 without a JSON Content-Type
+    .. test:: POST /api/hub, /api/backup, /api/restore and /api/hub_app answer 415 without a JSON Content-Type
        :id: T_FW_SECRET_ROUTES_CONTENT_TYPE
-       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE
+       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE, R_FW_HUB_APP_URL
     """
     hdr = "Content-Type: %s\r\n" % ct if ct is not None else ""  # "": an empty header; None: no header at all
     rs, other = script(
@@ -4845,9 +4861,9 @@ def test_secret_routes_refuse_a_foreign_host(web_cli, path, body, host):
     """DNS rebinding: a page on a name the attacker owns, rebound to the board's address, still sends its own
     Host. Only the board's own kinds of name pass.
 
-    .. test:: POST /api/backup, /api/restore and /api/hub_app answer 403 host for a foreign Host
+    .. test:: POST /api/hub, /api/backup, /api/restore and /api/hub_app answer 403 host for a foreign Host
        :id: T_FW_SECRET_ROUTES_HOST
-       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE
+       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE, R_FW_HUB_APP_URL
     """
     steps = _HOTSPOT if path == "/api/restore" else _full_store()
     rs, _ = script(web_cli, *steps, ("POST", path, body, "", host))
@@ -4876,8 +4892,9 @@ def test_secret_routes_take_the_boards_own_names(web_cli, host):
         *_full_store(),
         ("POST", "/api/backup", CONFIRM, "", host),
         ("POST", "/api/hub_app", CONFIRM, "", host),
+        ("POST", "/api/hub", json.dumps(HUB_CFG), "", host),
     )
-    assert [r.status for r in rs[-2:]] == [200, 200]
+    assert [r.status for r in rs[-3:]] == [200, 200, 200]
     rs, _ = script(web_cli, *_HOTSPOT, ("POST", "/api/restore", _wifi_backup(), "", host))
     assert rs[-1].status == 200
 

@@ -1680,6 +1680,8 @@ static int hub_cfg_blob_ok(const void *raw, size_t n) {
     return ok;
 }
 
+static int secret_route_ok(const cali_http_req_t *req, cali_http_resp_t *resp);
+
 static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
     static hub_req_t r;   /* static: the host task stack; holds the passwords, wiped before return */
     static cali_hub_cfg_t old;
@@ -1707,6 +1709,7 @@ static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
         SET_CONST(resp, 405, ERR_METHOD);
         return;
     }
+    if (secret_route_ok(req, resp) != 0) return;   /* it says where the van's login goes and which app a phone opens */
     if (wifi_mode() != CALI_WIFI_MODE_STATION) {
         SET_CONST(resp, 403, ERR_SETUP_MODE);
         return;
@@ -1723,7 +1726,8 @@ static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
             memcpy(r.c.app_pass, old.app_pass, sizeof r.c.app_pass), r.len[H_APP_PASS] = strlen(old.app_pass);
         if (!hub_valid(&r) || (r.app_url_len && !cali_hub_app_url_ok(r.app_url, r.app_url_len))) {
             SET_CONST(resp, 400, ERR_BAD_VALUE);
-        } else if (cali_hub_cfg_save(&r.c) != 0 || ((seen & 1 << H_APP_URL) && cali_hub_app_url_save(r.app_url) != 0)) {
+        } else if (((seen & 1 << H_APP_URL) && cali_hub_app_url_save(r.app_url) != 0) || cali_hub_cfg_save(&r.c) != 0) {
+            /* hub_cfg last: a failed save never leaves a stored config that the running client does not have */
             SET_CONST(resp, 500, ERR_STORE);
         } else {
             cali_hub_cfg_changed();
@@ -1765,7 +1769,7 @@ static void api_hub_key(const cali_http_req_t *req, cali_http_resp_t *resp) {
     else SET_CONST(resp, 200, OK_BODY);
 }
 
-/* ---- the secret-bearing POSTs (/api/hub_app, /api/backup, /api/restore): more than the trusted-LAN stance ----
+/* ---- the secret-bearing POSTs (/api/hub, /api/hub_app, /api/backup, /api/restore): more than the trusted-LAN stance ----
  * A JSON Content-Type: a cross-site page can send that only after a CORS preflight, which the board never
  * answers (no CSRF with a "simple" text/plain POST). A Host of the board's own kind (an IPv4 literal, one label,
  * *.local, *.ts.net for the tailnet proxy, or none): a page on a rebound DNS name sends its own name (no DNS rebinding). */

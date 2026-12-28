@@ -205,8 +205,9 @@ contact your broker.
    called **OC Remote**. Do the next steps inside the installed app: on an iPhone it has its own storage, so
    a code that Safari read never reaches it.
    **Check:** OC Remote opens from its icon.
-4. **The van's code.** In OC Remote open ⋮ and choose **Scan the van's code**. On the satellite, hold the
-   screen for 3 seconds, then hold it again, until **The van's code** shows. Scan it.
+4. **The van's code.** In OC Remote open ⋮ and choose **Scan the van's code**. If the satellite still shows
+   the app QR, hold its screen for 3 seconds **once**. If no QR shows, hold it for 3 seconds **twice**. Scan
+   the code when **The van's code** shows.
    **Check:** the app shows the van with **WLAN** and a short age.
 5. **Try it from outside.** Switch the phone to mobile data and switch camping mode on.
    **Check:** the app shows the answer within a few seconds.

@@ -116,7 +116,8 @@
  *    ``POST /api/hub`` shall store an optional ``app_url`` (``https://``, at most 95 characters). The display's
  *    app QR and ``device.hub.app_url`` (the app link of the satellite's page) shall then use it. With an empty
  *    ``app_url`` they shall use the project's app; without the member the stored address stays. A hub
- *    config stored before this setting existed shall keep loading.
+ *    config stored before this setting existed shall keep loading. A page of another site shall not be able
+ *    to change these settings (the JSON Content-Type and Host rule of ``POST /api/backup``).
  * @endverbatim
  *
  * @section web_caching Caching and errors
@@ -237,7 +238,7 @@
  *     (station only, else 403 `setup_mode`): a left-out password or app_url keeps the stored one, app_url `""` is the project's
  *     app (R_FW_HUB_APP_URL); 400 `bad_json`,
  *     400 `bad_value` (a field empty or too long for cali_hub_cfg_t, a '*', url not `wss://`, van not
- *     [A-Za-z0-9_-], app_url not `https://`), 500 `store`; 200 `{"ok":true}` restarts the client with the new config. Over the hub (cali_hub_rpc) it is 403
+ *     [A-Za-z0-9_-], app_url not `https://`), 415 `content_type` and 403 `host` as `POST /api/backup`, 500 `store`; 200 `{"ok":true}` restarts the client with the new config. Over the hub (cali_hub_rpc) it is 403
  *     `local_only` (ruling R21).
  *   - `POST /api/hub_key` `{"new_key":true}` (station only, else 403 `setup_mode`): a new hub data key
  *     (cali_hub_new_key; the Hub card's New data key, ruling R42); 409 `no_hub` without a config, 400 `bad_json`,
