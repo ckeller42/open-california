@@ -52,7 +52,7 @@
  *    the repair QR (``cali_lora_qr_text``); a further 3 s press while the repair QR shows asks for a
  *    new transfer key and shows the setup QR (rotation). With a hub config each 3 s hold goes one
  *    screen on, in one order (ruling R41): the "Get the app" QR (the remote app's URL
- *    ``CALI_HUB_APP_URL``, byte mode, beside three numbered steps), the hub QR, then the LoRa screen
+ *    ``cali_hub_app_url``, byte mode, beside three numbered steps), the hub QR, then the LoRa screen
  *    (LoRa on), then the rotation; a screen whose condition is missing is skipped. Each screen's side
  *    text names what it is and what the next 3 s hold shows. No gesture makes a hub data key (that is
  *    the Hub card's button, ruling R42). A tap or ``DISPLAY_LORA_SHOW_MS`` (120 s)

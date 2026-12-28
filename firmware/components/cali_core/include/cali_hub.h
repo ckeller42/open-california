@@ -23,7 +23,12 @@ extern "C" {
 #define CALI_HUB_CFG_KEY "hub_cfg"
 /** @brief KV key of the last accepted LoRa command counter (2 bytes, big-endian); reset to 0 with every new data key. */
 #define CALI_LORA_CMD_CTR_KEY "lora_cmd_ctr"
-/** @brief The remote app (PWA) on GitHub Pages: the display's "Get the app" QR and device.hub.app_url (ruling R35). */
+/** @brief KV key of the owner's own remote app address (a string without NUL; missing = CALI_HUB_APP_URL). Its own
+ *  key, not a cali_hub_cfg_t field: a hub_cfg of another size does not load, so a longer struct would lose the hub. */
+#define CALI_HUB_APP_URL_KEY "hub_app_url"
+/** @brief Buffer for the app address with its NUL; 95 characters fit the display's app QR at 3 px per module. */
+#define CALI_HUB_APP_URL_MAX 96
+/** @brief The project's remote app (PWA) on GitHub Pages: the app address while the owner sets none (ruling R35). */
 #define CALI_HUB_APP_URL "https://open-california.github.io/"
 /** @brief The frame version byte. */
 #define CALI_HUB_VER 1
@@ -141,6 +146,27 @@ int cali_hub_cfg_load(cali_hub_cfg_t *cfg);
  * @param cfg The config to store in KV hub_cfg.
  */
 int cali_hub_cfg_save(const cali_hub_cfg_t *cfg);
+
+/**
+ * @brief Whether `url` may be stored as the app address: `https://` and a rest, printable ASCII without a space or
+ *        '*', shorter than CALI_HUB_APP_URL_MAX.
+ * @param url The address, not NUL-terminated.
+ * @param n Its length in bytes.
+ * @return 1 or 0.
+ */
+int cali_hub_app_url_ok(const void *url, size_t n);
+/**
+ * @brief The remote app's address for the display's app QR and device.hub.app_url.
+ * @param out Receives the stored address, else CALI_HUB_APP_URL; NUL-terminated.
+ * @return 1 when it is the owner's own, 0 for the default.
+ */
+int cali_hub_app_url(char out[CALI_HUB_APP_URL_MAX]);
+/**
+ * @brief Stores the owner's app address; an empty one goes back to the default.
+ * @param url The NUL-terminated address, already checked with cali_hub_app_url_ok.
+ * @return 0 or -1.
+ */
+int cali_hub_app_url_save(const char *url);
 
 /**
  * @brief Writes `OCH1*<van>*<url>*<app user>*<app pass>*<key hex32>`.

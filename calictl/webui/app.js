@@ -3541,7 +3541,8 @@ async function setupRestoreFile(f, msg) {
 
 /** The Hub card's inputs: [/api/hub key, label, input type]. */
 const HUB_FIELDS = [["url", "Broker address (wss://…)", "url"], ["van", "Van name", "text"], ["user", "Van user", "text"],
-  ["pass", "Van password", "password"], ["app_user", "App user", "text"], ["app_pass", "App password", "password"]];
+  ["pass", "Van password", "password"], ["app_user", "App user", "text"], ["app_pass", "App password", "password"],
+  ["app_url", "App address (https://…, empty: the project's app)", "url"]];
 
 /** The Hub form (the Hub card and the wizard's Remote step): the status line, the fields, Save. The caller
  * puts it in an element with the id "hub" (satRenderHub) and calls satHubLoad once it is in satDom. */
@@ -3656,7 +3657,7 @@ async function satHubSave() {
       try { if (!(await satFetch("/api/experimental", { lora: true })).body.ok) throw 0; } catch (e) { hubSay(false, "Couldn't change the switch"); }
     }
   } else {
-    hubSay(false, r && r.status === 400 ? "Check the fields: no * in any field, the van name only letters, digits, - and _, the address starts with wss://" : "Couldn't save the hub settings");
+    hubSay(false, r && r.status === 400 ? "Check the fields: no * in any field, the van name only letters, digits, - and _, the broker address starts with wss://, the app address with https://" : "Couldn't save the hub settings");
   }
   await refreshState(true);
 }

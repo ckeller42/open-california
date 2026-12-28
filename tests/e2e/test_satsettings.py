@@ -927,6 +927,7 @@ HUB_FORM = {
     "pass": "vanpass",
     "app_user": "appuser",
     "app_pass": "apppass",
+    "app_url": "https://oc-remote.example.workers.dev",
 }
 
 
@@ -940,7 +941,7 @@ def _hub_file(pg, body, name="oc-hub.json"):
 @pytest.mark.parametrize("lora", [False, True])
 def test_the_hub_card_loads_a_hub_file_and_save_posts_it(station, lora):
     """Coverage row 14: "Load from file" on the Satellite-settings Hub card (not the wizard). Another file is
-    refused and leaves the fields empty; an oc-hub.json fills the six fields; nothing is posted before Save;
+    refused and leaves the fields empty; an oc-hub.json fills the fields; nothing is posted before Save;
     Save posts /api/hub, and a file with ``"lora": true`` also posts /api/experimental {"lora": true}."""
     station.fixtures["station"]["/api/state"]["device"]["experimental"]["lora"] = False
     with _open(station, locale="en-US", viewport=PHONE) as pg:

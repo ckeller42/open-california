@@ -668,7 +668,9 @@ static void lora_paint(const cali_display_view_t *v, uint64_t now_ms) {
         if (v->show_lora == 3) {   /* the hub QR: lower-case URL and key hex, byte mode (237 chars fit version 10) */
             n = (int)cali_hub_qr(text, sizeof text);
         } else if (v->show_lora == 4) {   /* the app QR: the plain URL, byte mode, no secret (ruling R36) */
-            n = snprintf(text, sizeof text, "%s", CALI_HUB_APP_URL);
+            _Static_assert(QR_TEXT_MAX >= CALI_HUB_APP_URL_MAX, "the app address fits the QR text");
+            (void)cali_hub_app_url(text);
+            n = (int)strlen(text);
         } else if (!cali_lora_port_setup_pending()) {
             n = v->show_lora == 2 ? cali_lora_port_setup_qr(text, sizeof text) : 0;
             /* the selector; also after a finished rotation (its transfer key erased): the repair QR */

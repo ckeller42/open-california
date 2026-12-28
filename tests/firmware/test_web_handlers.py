@@ -3794,12 +3794,14 @@ HUB_CFG = {
     "app_user": "appuser",
     "app_pass": "apppass-secret",
 }
+OWN_APP = "https://oc-remote.example.workers.dev"
 HUB_NONE = {
     "configured": False,
     "van": "",
     "url": "",
     "user": "",
     "app_user": "",
+    "app_url": "",
     "online": False,
     "last_pub_s": None,
     "error": None,
@@ -3827,6 +3829,7 @@ def test_api_hub_get_hides_the_passwords_and_post_stores(web_cli):
         "url": "wss://h.example:8884/mqtt",
         "user": "vanuser",
         "app_user": "appuser",
+        "app_url": "",  # "": the project's app
         "online": False,
         "last_pub_s": None,
         "error": None,
@@ -3837,10 +3840,42 @@ def test_api_hub_get_hides_the_passwords_and_post_stores(web_cli):
         "last_pub_s": None,
         "error": None,
         "reason": None,  # ruling R45: why it is not connected (the host has no client)
-        "app_url": "https://open-california.github.io/",  # ruling R35: read-only, GET /api/hub has none
+        "app_url": "https://open-california.github.io/",  # ruling R35: the default
     }
     for r in rs:
         assert b"secret" not in r.body
+
+
+def test_api_hub_app_url_leads_to_the_owners_app(web_cli):
+    """The owner's own remote app: stored, kept when left out, "" = the project's again. A hub_cfg blob of the
+    size every earlier firmware stored still loads (280 bytes), so an update never loses the hub.
+
+    .. test:: POST /api/hub app_url sets, keeps and clears the app address of device.hub
+       :id: T_FW_HUB_APP_URL
+       :links: R_FW_HUB_APP_URL
+    """
+    longest = "https://" + "a" * 87
+    steps = [
+        dict(HUB_CFG, app_url=OWN_APP),
+        HUB_CFG,
+        dict(HUB_CFG, app_url=longest),
+        dict(HUB_CFG, app_url=""),
+    ]
+    script_ = [*STATION, "kvhex hub_cfg " + _hub_blob().hex(), ("GET", "/api/hub"), ("GET", "/api/state")]
+    for body in steps:
+        script_ += [("POST", "/api/hub", json.dumps(body)), ("GET", "/api/hub"), ("GET", "/api/state")]
+    rs, _ = script(web_cli, *script_)
+    assert [r.status for r in rs] == [200] * len(rs)
+    got = [(rs[0], rs[1])] + [(rs[i + 1], rs[i + 2]) for i in range(2, len(rs), 3)]
+    assert got[0][0].json()["configured"] is True
+    default = "https://open-california.github.io/"
+    assert [(g.json()["app_url"], s.json()["device"]["hub"]["app_url"]) for g, s in got] == [
+        ("", default),
+        (OWN_APP, OWN_APP),
+        (OWN_APP, OWN_APP),
+        (longest, longest),
+        ("", default),
+    ]
 
 
 def test_api_hub_key_makes_a_new_data_key(web_cli):
@@ -3908,6 +3943,12 @@ def test_api_hub_post_without_passwords_keeps_the_stored_ones(web_cli):
         ("app_user", "a*b"),
         ("app_pass", "x*y"),
         ("app_pass", "p" * 48),
+        ("app_url", "http://a.example"),
+        ("app_url", "javascript:alert(1)"),
+        ("app_url", "https://"),
+        ("app_url", "https://a b"),
+        ("app_url", "https://a*b"),
+        ("app_url", "https://" + "a" * 88),
     ],
 )
 def test_api_hub_post_validates(web_cli, field, value):
@@ -3932,6 +3973,21 @@ def test_api_hub_post_is_station_only(web_cli):
 def test_api_hub_store_failure_is_500(web_cli):
     r, _ = one(web_cli, "POST", "/api/hub", json.dumps(HUB_CFG), setup=[*STATION, "kvfail 1"])
     assert (r.status, r.json()) == (500, {"ok": False, "error": "store"})
+
+
+def test_api_hub_second_write_failure_keeps_the_old_config(web_cli):
+    """The app address is stored, then hub_cfg fails: 500, and the stored config is still the one the client runs."""
+    rs, _ = script(
+        web_cli,
+        *STATION,
+        ("POST", "/api/hub", json.dumps(HUB_CFG)),
+        "kvfailafter 1",
+        ("POST", "/api/hub", json.dumps(dict(HUB_CFG, van="van-2", app_url=OWN_APP))),
+        "kvfailafter -1",
+        ("GET", "/api/hub"),
+    )
+    assert [r.status for r in rs] == [200, 500, 200]
+    assert rs[2].json()["van"] == "van-1"
 
 
 def test_hub_state_publish_is_not_a_viewer(web_cli):
@@ -4100,6 +4156,7 @@ BACKUP_KEYS = {
     "wifi_ssid",
     "wifi_psk",
     "hub_cfg",
+    "hub_app_url",
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
@@ -4191,7 +4248,7 @@ def _full_store():
     return [
         *STATION,
         ("POST", "/api/wifi", '{"ssid":"van-wlan","psk":"example-psk-1"}'),
-        ("POST", "/api/hub", json.dumps(HUB_CFG)),
+        ("POST", "/api/hub", json.dumps(dict(HUB_CFG, app_url=OWN_APP))),
         ("POST", "/api/hub_key", '{"new_key":true}'),  # hub_key + lora_cmd_ctr
         "thinit",
         (
@@ -4365,6 +4422,7 @@ RESTORE_ORDER = [  # web.c BACKUP_KEYS order: the "restored" list
     "wifi_ssid",
     "wifi_psk",
     "hub_cfg",
+    "hub_app_url",
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
@@ -4455,6 +4513,8 @@ def test_restore_only_on_a_fresh_board(web_cli):
         _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(user="a*b")).decode()),  # the hub QR's separator
         _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="x" * 24)).decode()),  # no NUL in the field
         _wifi_backup(hub_cfg=base64.b64encode(bytes(280)).decode()),  # every field empty
+        _wifi_backup(hub_app_url=base64.b64encode(b"http://a.example").decode()),  # not https://
+        _wifi_backup(hub_app_url=base64.b64encode(b"https://" + b"a" * 88).decode()),  # 96: too long
         _wifi_backup(hub_key=base64.b64encode(bytes(15)).decode()),
         _wifi_backup(sens_list=base64.b64encode(bytes([17]) + SENS_LIST[1:]).decode()),  # 17 entries
         _wifi_backup(sens_list=base64.b64encode(SENS_LIST[:-1]).decode()),
@@ -4757,6 +4817,7 @@ def test_hub_app_file_never_passes_the_hub(web_cli):
 
 
 SECRET_ROUTES = [
+    ("/api/hub", json.dumps(HUB_CFG)),
     ("/api/backup", CONFIRM),
     ("/api/hub_app", CONFIRM),
     ("/api/restore", '{"format":"oc-backup/1","kv":{}}'),
@@ -4771,9 +4832,9 @@ def test_secret_routes_need_a_json_content_type(web_cli, path, body, ct):
     """A cross-site page can send a "simple" POST (text/plain, a form) without a CORS preflight; a JSON
     Content-Type forces one, which the board never answers. Anything else: 415, nothing done.
 
-    .. test:: POST /api/backup, /api/restore and /api/hub_app answer 415 without a JSON Content-Type
+    .. test:: POST /api/hub, /api/backup, /api/restore and /api/hub_app answer 415 without a JSON Content-Type
        :id: T_FW_SECRET_ROUTES_CONTENT_TYPE
-       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE
+       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE, R_FW_HUB_APP_URL
     """
     hdr = "Content-Type: %s\r\n" % ct if ct is not None else ""  # "": an empty header; None: no header at all
     rs, other = script(
@@ -4800,9 +4861,9 @@ def test_secret_routes_refuse_a_foreign_host(web_cli, path, body, host):
     """DNS rebinding: a page on a name the attacker owns, rebound to the board's address, still sends its own
     Host. Only the board's own kinds of name pass.
 
-    .. test:: POST /api/backup, /api/restore and /api/hub_app answer 403 host for a foreign Host
+    .. test:: POST /api/hub, /api/backup, /api/restore and /api/hub_app answer 403 host for a foreign Host
        :id: T_FW_SECRET_ROUTES_HOST
-       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE
+       :links: R_FW_SETTINGS_BACKUP, R_FW_HUB_APP_FILE, R_FW_HUB_APP_URL
     """
     steps = _HOTSPOT if path == "/api/restore" else _full_store()
     rs, _ = script(web_cli, *steps, ("POST", path, body, "", host))
@@ -4831,8 +4892,9 @@ def test_secret_routes_take_the_boards_own_names(web_cli, host):
         *_full_store(),
         ("POST", "/api/backup", CONFIRM, "", host),
         ("POST", "/api/hub_app", CONFIRM, "", host),
+        ("POST", "/api/hub", json.dumps(HUB_CFG), "", host),
     )
-    assert [r.status for r in rs[-2:]] == [200, 200]
+    assert [r.status for r in rs[-3:]] == [200, 200, 200]
     rs, _ = script(web_cli, *_HOTSPOT, ("POST", "/api/restore", _wifi_backup(), "", host))
     assert rs[-1].status == 200
 
