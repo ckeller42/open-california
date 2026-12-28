@@ -1005,7 +1005,9 @@ def capture_esp(out_dir):
     """Screenshot (light, English, into out_dir) the satellite's pages: over the setup hotspot the web
     UI's WiFi setup screen and the ``/device`` recovery page, then the screens with the optional extras.
 
-    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``, ``OPTIONAL_SHOTS``)
+    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``,
+        ``satellite-settings.png`` + its ``satellite-auto-camper.png`` / ``satellite-lora.png``
+        card crops, ``OPTIONAL_SHOTS``)
     """
     from playwright.sync_api import sync_playwright  # tool dep; imported lazily
 
@@ -1042,6 +1044,27 @@ def capture_esp(out_dir):
             else:
                 pg.screenshot(path=p, full_page=True)
             paths.append(p)
+            pg.close()
+        # The Satellite-settings screen (reached by hash, not a dashboard tile), showing the
+        # auto-camper toggle — device.auto_camper is in the satellite fixture.
+        pg = ctx.new_page()
+        pg.goto(opt.base + "/#satsettings")
+        # a renamed row fails the render instead of publishing an empty picture
+        pg.locator("#app").get_by_text("Restore camping after you park").first.wait_for()
+        pg.wait_for_timeout(700)
+        p = os.path.join(out_dir, "satellite-settings.png")
+        pg.screenshot(path=p, full_page=True)
+        paths.append(p)
+        pg.close()
+        # Per-feature crops of two Satellite-settings cards (stable ids: #ac, #lora).
+        for card_id, fname in (("ac", "satellite-auto-camper.png"), ("lora", "satellite-lora.png")):
+            pg = ctx.new_page()
+            pg.goto(opt.base + "/#satsettings")
+            card = pg.locator("#" + card_id)
+            card.wait_for()  # an empty/renamed card fails the render instead of publishing a blank
+            pg.wait_for_timeout(500)
+            card.screenshot(path=os.path.join(out_dir, fname))
+            paths.append(os.path.join(out_dir, fname))
             pg.close()
         browser.close()
     return paths
