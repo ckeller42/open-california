@@ -2966,8 +2966,9 @@ through it, so the app reaches the van from anywhere. Owner setup and operation:
    The hub runs on services that the owner sets up (:doc:`howto-remote-hub`): a broker with three
    logins (``van``, ``app``, ``bridge``), each limited to the topics of ``oc/<van>/`` that it needs;
    the bridge with its secrets set through ``wrangler secret put``, never in a file; a TTN webhook to
-   the bridge with the ``X-OC-Secret`` header; and the remote app on GitHub Pages, deployed only from
-   a ``remote-v*`` tag through the ``remote-app`` environment.
+   the bridge with the ``X-OC-Secret`` header; and a copy of the remote app built for that
+   broker. The project's own copy is on GitHub Pages, deployed only from a ``remote-v*`` tag through the
+   ``remote-app`` environment (:doc:`remote-app-release`).
 
    Proposed with the diagram work; needs owner review.
 ```

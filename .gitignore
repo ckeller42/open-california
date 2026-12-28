@@ -111,3 +111,8 @@ ios/*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 !ios/*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 firmware/host/lora_cmd_cli
 tools/van_model/out/
+# wrangler (the remote hub guide: bridge + own app copy)
+.wrangler/
+bridge/node_modules/
+bridge/package-lock.json
+oc-hub.json

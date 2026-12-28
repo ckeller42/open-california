@@ -46,6 +46,10 @@ delete that key there. Do not use the app again before the key is gone.
 
 Open `https://open-california.github.io/` on your phone.
 
+**You also want the [remote hub](howto-remote-hub.md)?** Then set up the hub first (its sections 1 to 3) and use
+your own copy of the app from there. The app at the address above cannot contact your hub, and the keys do
+not move from one app to the other.
+
 - **iPhone or iPad:** use Safari. Tap **Share**, then **Add to Home Screen**. The icon is called
   **OC Remote**. Close Safari and open the app from the home screen. Do the setup in step 3 **inside the installed app**: the installed
   app has its own storage, separate from Safari, so keys that you set up in Safari are not there.

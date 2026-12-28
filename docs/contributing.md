@@ -27,6 +27,7 @@ ESP32 firmware <firmware>
 Firmware C API <firmware-api>
 Thermostat algorithm <thermostat-controller>
 Cross-language codec <cross-language-codec>
+Publish the remote app <remote-app-release>
 ```
 
 ```{toctree}
