@@ -125,7 +125,7 @@ int cali_hub_app_url(char out[CALI_HUB_APP_URL_MAX]) {
 }
 
 int cali_hub_app_url_save(const char *url) {
-    return (*url ? cali_kv_set(CALI_HUB_APP_URL_KEY, url, strlen(url)) : cali_kv_erase(CALI_HUB_APP_URL_KEY)) == 0 ? 0 : -1;
+    return cali_kv_set(CALI_HUB_APP_URL_KEY, url, strlen(url)) == 0 ? 0 : -1; /* empty: does not check, so the default */
 }
 
 size_t cali_hub_qr_text(char *out, size_t max, const cali_hub_cfg_t *cfg, const uint8_t key[16]) {
