@@ -257,7 +257,8 @@ roof, strapped down next to the awning bracket.
 
 ![Simplified 3D model of the van seen from the rear left: the thermometer, in orange, sits at the rear end of the awning between the awning and the pop-up roof](assets/outside-thermometer-position.jpg)
 
-The model is simplified; the thermometer is orange only to make it visible. On the van it looks like this:
+The [model](https://github.com/ckeller42/open-california/tree/main/tools/van_model) is simplified; the
+thermometer is orange only to make it visible. On the van it looks like this:
 
 ![The black thermometer, circled in red, strapped down between the awning bracket and the white pop-up roof](assets/outside-thermometer-mount.jpg)
 
