@@ -1005,7 +1005,8 @@ def capture_esp(out_dir):
     """Screenshot (light, English, into out_dir) the satellite's pages: over the setup hotspot the web
     UI's WiFi setup screen and the ``/device`` recovery page, then the screens with the optional extras.
 
-    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``, ``OPTIONAL_SHOTS``)
+    :returns: the PNG paths (``esp-setup-page.png``, ``esp-recovery-page.png``,
+        ``satellite-settings.png``, ``OPTIONAL_SHOTS``)
     """
     from playwright.sync_api import sync_playwright  # tool dep; imported lazily
 
@@ -1043,6 +1044,17 @@ def capture_esp(out_dir):
                 pg.screenshot(path=p, full_page=True)
             paths.append(p)
             pg.close()
+        # The Satellite-settings screen (reached by hash, not a dashboard tile), showing the
+        # auto-camper toggle — device.auto_camper is in the satellite fixture.
+        pg = ctx.new_page()
+        pg.goto(opt.base + "/#satsettings")
+        # a renamed row fails the render instead of publishing an empty picture
+        pg.locator("#app").get_by_text("Restore camping after you park").first.wait_for()
+        pg.wait_for_timeout(700)
+        p = os.path.join(out_dir, "satellite-settings.png")
+        pg.screenshot(path=p, full_page=True)
+        paths.append(p)
+        pg.close()
         browser.close()
     return paths
 
