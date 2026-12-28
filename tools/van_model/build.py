@@ -450,11 +450,19 @@ def cam(loc, to, lens):
 
 sc.render.engine = "CYCLES"
 p = C.preferences.addons["cycles"].preferences
-p.compute_device_type = "OPTIX"
-p.get_devices()
-for d in p.devices:
-    d.use = d.type == "OPTIX"
-sc.cycles.device = "GPU"
+sc.cycles.device = "CPU"
+for backend in ("OPTIX", "CUDA", "METAL"):
+    try:
+        p.compute_device_type = backend
+    except TypeError:  # this Blender build does not offer the backend
+        continue
+    p.get_devices()
+    for d in p.devices:
+        d.use = d.type == backend
+    if any(d.use for d in p.devices):
+        sc.cycles.device = "GPU"
+        break
+print("CYCLES", sc.cycles.device, p.compute_device_type)
 sc.cycles.use_denoising = True
 sc.view_settings.view_transform = "Standard"
 

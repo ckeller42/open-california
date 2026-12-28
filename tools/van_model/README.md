@@ -4,7 +4,8 @@ A simplified 3D model of the reference van (VW California T7 with awning, pop-up
 modules). It renders the image on the docs page "Tested hardware" that shows where the outside
 thermometer sits. The scripts are the model's source; `out/` is generated and not committed.
 
-Render it again after a change (Blender 5.3, Pillow; about 20 seconds with a GPU):
+Render it again after a change (Blender 5.3, Pillow 10.1 or later; about 20 seconds with
+an NVIDIA GPU, longer on the CPU):
 
 ```sh
 python3 tools/van_model/textures.py                                    # body paint
