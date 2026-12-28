@@ -59,7 +59,7 @@ several Bluetooth clients at once, so you can run both, and keep the vendor app.
 | **Hardware** | M5Stack CoreS3 (with screen and battery) | Raspberry Pi or another Linux computer with Bluetooth |
 | **Best for** | a small box that runs by itself | history, dashboards and scripts |
 | **Web UI** | yes | yes |
-| **Controls** | fridge, camping mode, lights, air heater, energy mode | the same, and everything else the unit accepts |
+| **Controls** | fridge, camping mode, lights, air heater, energy mode | the same and [a few more](https://ckeller42.github.io/open-california/features.html) |
 | **History** | log on a microSD card or in its own flash | InfluxDB and [Grafana](calictl/deploy/GRAFANA.md) dashboards |
 | **Extras** | sensors, cabin thermostat, remote access | command line, HTTP API |
 | **Start here** | [Set up a new satellite](https://ckeller42.github.io/open-california/howto-esp-first-flash.html) | [Raspberry Pi setup](https://ckeller42.github.io/open-california/raspberry-pi-setup.html) |

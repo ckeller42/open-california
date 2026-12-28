@@ -105,7 +105,7 @@ jobs `build` and `deploy`.
   resolve. Link the glossary entry by absolute URL there:
   `[latch](https://ckeller42.github.io/open-california/glossary.html#term-Latch)`. The anchor
   is `term-` plus the term with spaces as `-` and accents dropped (`term-Flustermodus`).
-- **Index:** every term lands in the general index (`genindex`, linked from the start page).
+- **Index:** every term lands in the general index (`genindex`, linked from the page "For contributors").
 - `tests/test_glossary.py` fails on a second glossary (a hand-written "Glossary" definition
   list or another `glossary` directive), on duplicate terms, and on an orphan entry: a
   definition that no page links to through any of its synonyms (a `{term}`/`:term:` role or a

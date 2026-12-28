@@ -24,6 +24,7 @@ CHECKED_PAGES = [
     "docs/api.md",
     "docs/architecture.md",
     "docs/building-the-docs.md",
+    "docs/contributing.md",
     "docs/cross-language-codec.md",
     "docs/features.md",
     "docs/firmware.md",
@@ -43,6 +44,7 @@ CHECKED_PAGES = [
     "docs/raspberry-pi-setup.md",
     "docs/screenshots.md",
     "docs/simulation-and-testing.md",
+    "docs/traceability.md",
 ]
 
 
