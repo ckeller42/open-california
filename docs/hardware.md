@@ -252,8 +252,12 @@ advertises as `GV5171`). According to the
 | Battery life | up to a year |
 | Size | 6.3 × 3.5 × 2.3 cm |
 
-**Where to mount it:** in the gap between the awning and the pop-up roof, strapped down next to the
-awning bracket. The awning covers it from above, and it does not stick out.
+**Where to mount it:** at the rear end of the awning, in the gap between the awning and the pop-up
+roof, strapped down next to the awning bracket.
+
+![Simplified 3D model of the van seen from the rear left: the thermometer, in orange, sits at the rear end of the awning between the awning and the pop-up roof](assets/outside-thermometer-position.jpg)
+
+The model is simplified; the thermometer is orange only to make it visible. On the van it looks like this:
 
 ![The black thermometer, circled in red, strapped down between the awning bracket and the white pop-up roof](assets/outside-thermometer-mount.jpg)
 
