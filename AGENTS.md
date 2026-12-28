@@ -12,7 +12,7 @@ semantics → sinks). This file is the agent-facing rules + operational state; i
 
 | Path | What |
 |---|---|
-| `calictl/` | the runtime package — `protocol` (decode/encode), `semantics` (interpret), `device` (BLE), `serve` (the daemon), `web`/`influx` (sinks), `control`/`overrides` (frames), `session`/`observer`/`automation`/`firmware`/`anchors`, `freshness` (stale-read guards), `history` (JSONL helpers for the per-poll outcome log), `postcheck` (post-write applied-check), `pairing`/`pairing_bluez` (guided-pairing SM + BlueZ transport), `log`, `trace` (BLE trace recorder), `cli` |
+| `calictl/` | the runtime package — `protocol` (decode/encode), `semantics` (interpret), `device` (BLE), `serve` (the daemon), `web`/`influx` (sinks), `control`/`overrides` (frames), `session`/`observer`/`automation`/`firmware`/`anchors`, `freshness` (stale-read guards), `history` (JSONL helpers for the per-poll outcome log), `postcheck` (post-write applied-check), `pairing`/`pairing_bluez` (guided-pairing SM + BlueZ transport), `log`, `trace` (BLE trace recorder), `esp_ingest` (the ESP's log → InfluxDB), `thermostat` (the decision logic the satellite's C code twins), `cli` |
 | `protocol/dictionary.yaml` | extracted field map (14 functions, state+control); source of truth for bit layout |
 | `protocol/signals.yaml` | the **signal catalog** — surface/omit decision + provenance per field |
 | `tools/` | `ci.sh` (the LOCAL CI gate), `extract_protocol` (regenerates the dictionary), `audit_signals` + `app_scales` + `app_setters` + `app_ranges` + `catalog` (the auditor), `build_web`, `mock_unit` (the e2e fake — seeds every fitted function), `run_against_mock` (real CLI/`serve` over the mock), `trace_compare` (real-unit trace vs the mock), `fake_unit_peripheral` (the mock as a **Bumble BLE peripheral** with real SMP passkey pairing — shared by `applab`, `tests/test_pairing_link.py` and the `tests/realstack/` VM rig), `applab/` (the **real app** in an emulator against that peripheral — screens in any state + app-vs-calictl frame diffs; see its README; `applab/phone/` = HCI-snoop decoders for the owner's REAL phone, skill `phone-app-lab`), `esplab/` (CoreS3 bench helpers: `flash.sh` from `flasher_args.json`, `esp_cmd.py` no-reset console, `--tail SECONDS` timestamps its log; `thinky-bench` skill), `gen_c_dict` + `gen_codec_vectors` (C codec header + golden vectors, `--check` in CI), `check_vendor_material` + `check_import_clean` (guards shared by the pre-commit hooks + CI), `hooks/` (Claude Code hook scripts) |
@@ -23,6 +23,9 @@ semantics → sinks). This file is the agent-facing rules + operational state; i
 | `calictl/deploy/` | systemd unit, Grafana dashboard, `push_dashboard.py` |
 | `ios/` | the iPhone app (`docs/ios-app.md`): `CaliKit/` (the Swift package of `Package.swift`: the C codec + control twin linked as they are, the BLE session), `App/` (SwiftUI + Siri), `AppTests/` (incl. the snapshot references), `AppUITests/`, `project.yml` (XcodeGen; the `.xcodeproj` is generated). Setup + lint: `docs/ios-development-setup.md` |
 | `firmware/` | ESP32-S3 satellite (#154): `cali_core` (platform-free C: pairing, session, `control` twin of `calictl.control`, WiFi, HTTP, web endpoints), `cali_ble_nimble`, `platform`, `web/` (edit `index.html` = the `/device` recovery page, `strings.json` = the display's texts; `gen_c_dict` renders the rest), `host`/`qemu`/`main` builds. No roof. Features + requirements: `docs/firmware.md` |
+| `csrc/` | the C codec + water-freshness ports, built from the generated headers (`docs/cross-language-codec.md`) |
+| `sim/` | coresim: CoreS3 device fakes + FreeRTOS shims on a virtual clock (CI `firmware-sim`) |
+| `bridge/` | the remote hub's Cloudflare Worker (`tools/ci.sh bridge`; `docs/howto-remote-hub.md`) |
 
 ## Hard rules (don't break these)
 
@@ -61,7 +64,7 @@ semantics → sinks). This file is the agent-facing rules + operational state; i
   A PostToolUse hook (`tools/hooks/dashboard-sync-reminder.py`) reminds you.
 - **Don't label unverified values with a unit.** SoC is a coarse 0–15 **level**, not % — the
   derived `soc*_pct` (level×10, `None` above 10) only mirrors the app's display math; temps are
-  raw levels (`UNVERIFIED`). Currents ARE verified amps since 2026-09-07 (`batt2/shore/solar`
+  coarse raw levels, not °C. Currents ARE verified amps since 2026-09-07 (`batt2/shore/solar`
   ×0.1, `dcdc` raw, per the app view-model). See `docs/business-logic/signals.md` §4/§5.
 - **Decompile cites are app-version-stamped.** `class.java:line` cites in `protocol/signals.yaml`,
   `docs/business-logic/` and `mapping.enigma` comments are **app 5.0.8.3028** names unless marked
@@ -85,7 +88,7 @@ semantics → sinks). This file is the agent-facing rules + operational state; i
   van has: no "not installed" rows/tiles (owner 2026-10-10).
 - **Mermaid diagrams render in the browser, not at build** — `sphinx -W` won't catch a broken
   one. Keep `;`, `&`, bare `<`/`>`, and label-`:` out of ```mermaid fences (root `*.md` +
-  `docs/**/*.md`; every Sphinx page is MyST Markdown); the guard `tests/test_mermaid_syntax.py` lints them.
+  `docs/**/*.md`; every Sphinx page but `docs/firmware-api.rst` is MyST Markdown); the guard `tests/test_mermaid_syntax.py` lints them.
 
 ## Commands
 
@@ -111,15 +114,15 @@ make -C firmware/host cali-host && python -m pytest tests/firmware -v   # firmwa
 docker run --rm -v "$PWD":/project -w /project/firmware espressif/idf:v6.1 bash -c '. $IDF_PATH/export.sh >/dev/null && idf.py -B build-qemu -D SDKCONFIG=build-qemu/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;qemu/sdkconfig.qemu" build'   # firmware QEMU tier build
 python -m tools.ux_gallery --esp --out docs/screenshots   # ESP page shots for the docs (stub + fixtures, no firmware)
 ssh pi@buspi 'cd ~/open-california && git pull && sudo systemctl restart calictl'   # deploy main to buspi
-curl -s -X POST http://<esp>/api/ota -d '{"action":"install"}'   # update the ESP (OTA, R_FW_OTA) once the merge's firmware-release job passed
+tools/esplab/ota_deploy.sh main http://<esp>          # update the ESP over the air (R_FW_OTA): sets channel `latest`, waits for the merge's firmware-release, installs, waits for the verdict
 ssh pi@buspi '~/open-california/tools/esplab/flash_ci.sh <ci-run-id> /dev/ttyACM0'   # USB recovery / new partition layout: flash THAT merge's ci.yml run
 ```
 
 **Update the ESP over the air** (`POST /api/ota`, or Satellite settings → *Install*): CI's `firmware-release`
-puts each `main` merge on the `esp-latest` prerelease (`docs/firmware.md` "Firmware update from
-GitHub"). Over USB, **flash by explicit CI run id**, never `flash_ci.sh main`: it picks the latest *successful*
-run, and the `[skip ci]` screenshot commit that lands right after a merge cancels the merge commit's
-run, so `main` silently flashes the previous build (`gh run rerun <id>` first). Verify with
+puts each `main` merge on the `esp-latest` prerelease (channel `latest`; the default channel `stable`
+installs `esp-stable`; `docs/firmware.md` "Firmware update from GitHub"). Over USB, **flash by explicit CI
+run id**, never `flash_ci.sh main`: it picks the latest *successful* run, so while the merge's run is
+still pending or has failed, `main` silently flashes the previous build. Verify with
 `curl http://<esp>/api/state` → `device.fw`.
 
 `tools/ci.sh` covers ci.yml's `pre-commit` (via `pre-commit run --all-files`, incl. the whole-tree
@@ -130,7 +133,7 @@ the Bumble fake unit over real BlueZ in a VM, `tests/realstack/vm.sh`; not a req
 (macOS: the Swift package + the app tests on the simulator, when a PR touches the app or what it links;
 not required yet), the firmware jobs, and — on push to `main` only — `docs.yml` (the same build + Pages deploy) and
 `screenshots.yml` (renders the web-UI shots over the mock and commits them to the `screenshots`
-branch; the docs and README reference them from there by raw URL, so none is committed to `main`).
+branch; the docs and README reference them from there by raw URL, so none is committed to `main`; `ios-screenshots.yml` does the same for the iOS app).
 The `docs` job (doxygen + the `sphinx -W` site build on every PR) runs locally as `tools/ci.sh docs`.
 `.github/workflows/images.yml` (not required, path-filtered) builds + smoke-tests the `oc-linux` and `oc-docs`
 images and publishes them from `main` to `ghcr.io/ckeller42/open-california/`; `tools/ci.sh linux|docs`
@@ -140,29 +143,28 @@ Test layers + harnesses: `docs/simulation-and-testing.md`.
 
 **Required checks — the branch ruleset is the source of truth, verify from the API not from memory**
 (`gh api repos/ckeller42/open-california/rulesets/25779748`, "main: PR, resolved conversations, green
-CI"). The required status checks are: `test (3.11)`, `test (3.12)`, `test (3.13)`, `pre-commit`,
-`firmware-build`, `firmware-host-e2e`, `gui-e2e`, `docs`, `CodeRabbit`, `docs-touched`. An exhausted
-`CodeRabbit` allotment reports `skipping`, and a skipped required check does **not** block a merge —
+CI"). The required status checks are `ci-ok`, `CodeRabbit` and `docs-touched`; `ci-ok` carries every
+other ci.yml job (below). An exhausted `CodeRabbit` allotment reports `skipping`, and a skipped required check does **not** block a merge —
 an unresolved review thread does. The same ruleset holds `required_review_thread_resolution: true`,
 `required_approving_review_count: 0`, `require_extra_approval_for_unattributed_changes: true`, squash
-as the only merge method, and no branch deletion / no force-push. `no-vendor-material`,
-`install-script`, `codec-parity`, `firmware-qemu` and `pairing-real-stack` are **not** required.
+as the only merge method, and no branch deletion / no force-push. Of the ci.yml jobs, only
+`pairing-real-stack` and `ios` do not block a merge.
 **Path filters:** the `changes` job (`tools/ci_changes.py`, the only place for the regexes; tested by
-`tests/test_ci_changes.py`) skips `firmware-build`, `firmware-qemu`, `firmware-host-e2e`, `gui-e2e`,
-`pairing-real-stack` and `ios` on a PR that touches none of their paths (a skipped required check
-counts as passed). A new import or build input of one of these jobs needs its path in that file.
-A push to `main` runs every job but `ios`. `pairing-real-stack` has `continue-on-error` (the
+`tests/test_ci_changes.py`) skips `firmware-build`, `firmware-qemu`, `firmware-sim`, `firmware-host-e2e`,
+`gui-e2e`, `pairing-real-stack` and `ios` on a PR that touches none of their paths (`ci-ok` counts a skipped job
+as passed). A new import or build input of one of these jobs needs its path in that file.
+A push to `main` runs every job but `docs` (PR only; `docs.yml` builds there); `ios` keeps its path filter there too. `pairing-real-stack` has `continue-on-error` (the
 runner has no Bluetooth kernel module for its VM). `firmware-host-e2e` collects the three groups of `firmware-host-e2e-split` (pytest-split over `tests/firmware/.test_durations`). The `ci-ok` job is the gate: it needs every job
 except `pairing-real-stack` and `ios` and fails when one of them failed or was cancelled. Never rename a job key in `ci.yml` (or give the matrix job a `name:`); branch
 protection matches these strings. Workflows: every `uses:` is SHA-pinned with a `# vX.Y.Z` comment,
-`persist-credentials: false` on checkout (except `screenshots.yml`, which pushes), a
+`persist-credentials: false` on checkout (except the jobs that push: `screenshots.yml`, `ios-screenshots.yml`, ci.yml's `coverage-badge`), a
 `timeout-minutes` on every job, and write scopes only on the job that needs them.
 
 **Git hooks = the pre-commit framework** (`.pre-commit-config.yaml`; the old `.githooks/` is retired —
 `git config --unset core.hooksPath` on an old clone). On **commit**: ruff + ruff format (Python only),
 markdownlint-cli2 (`.markdownlint-cli2.jsonc`), gitleaks, actionlint + zizmor (workflow lint, `--offline`), whitespace/YAML checks and the repo guards
 (vendor/MAC/VIN, import-clean, doc-offset, the needs trace, and — when their inputs are staged — web-fresh, codec
-vectors + C headers, the webui `tsc` check). On **push**: the full pytest suite + `audit_signals` + the
+vectors + C headers, the webui `tsc` check, mypy, SwiftLint + swift-format, the coresim tests). On **push**: the full pytest suite + `audit_signals` + the
 gitleaks working-tree scan (skip once with `SKIP=pytest,audit-signals git push`). For agents, two Claude Code
 hooks in `tools/hooks/` close the gap before the commit: `ruff-on-edit.py` formats and fixes each edited `.py`
 file, `block-no-verify.py` refuses `--no-verify` / `git commit -n` (wiring: `tools/hooks/README.md`). Tool versions live only in that config (keep
@@ -208,10 +210,10 @@ buspi's own adapter). Warm the fast session first with `POST /api/session {"acti
 - **buspi:** `serve` runs under `~/solix-env`; the installed unit adds `--web 8088` via a drop-in; secrets in
   `/etc/buspi/*.env` (root 0600); optional tailnet HTTPS via `tailscale serve`, never `funnel` (skill
   `buspi-deploy`).
-- **ESP standalone:** OTA from the `esp-latest` release, SNTP, SD log; LAN `http://192.168.8.183`; buspi's
+- **ESP standalone:** OTA from its channel's release (`esp-stable` by default, `esp-latest` on channel `latest`), SNTP, SD log; LAN `http://192.168.8.183`; buspi's
   `esp-ingest` fills gaps. See `docs/firmware.md` + `docs/howto-esp-standalone.md`.
 - **App:** the owner runs CaliforniaOnTour 5.4.0.3036 (decompile in the private `californiaontour-re`,
-  skill `decompile-app`). This van is CommunicationVersion 2 — never write 5.4.0's V3 chars (`1603`, `F002`).
+  the owner's user-level skill `decompile-app`). This van is CommunicationVersion 2 — never write 5.4.0's V3 chars (`1603`, `F002`).
   Real-phone captures: skill `phone-app-lab` (never actuate without the owner's request); turning one into a
   fact: skill `real-unit-evidence`.
 - **Pairing needs a quiet radio** (a BlueZ client holding discovery kills a new link with 0x3e). The wizard
@@ -230,8 +232,8 @@ buspi's own adapter). Warm the fast session first with `POST /api/session {"acti
 - Build/verify the trace: `docs/building-the-docs.md` (`sphinx -b html -W` and `-b needs`; a
   resolved trace shows up as the req's `links_back` in `needs.json`). `needs_id_required=True`.
 - `tests/test_needs_docstrings.py` fails on a need with no/unprefixed/duplicate `:id:` (e.g. options
-  pushed out by a directive on the docstring's first line), a dangling `:links:`, or one `docs/api.md`
-  never autodocs. tests/e2e needs are autodoc'd per function (pytest is mocked, Playwright never imported).
+  pushed out by a directive on the docstring's first line), a dangling `:links:`, one `docs/api.md`
+  never autodocs, a requirement without a test, or a test without a requirement (known gaps: its `UNTRACED`). tests/e2e needs are autodoc'd per function (pytest is mocked, Playwright never imported).
 - New jargon → an entry in `docs/glossary.md` (Sphinx `glossary`); link its first use per page with
   `{term}` (MyST) / `:term:` (rst). `tests/test_glossary.py` keeps it the only glossary, terms unique.
 

@@ -15,7 +15,7 @@ order of operations so you fix things forward instead of chasing red CI.
 |---|---|---|
 | `protocol/dictionary.yaml` | golden vectors + C header + semantics/control vectors (below) + a catalog decision per new field | `codec-parity` CI, `codec-fresh` pre-commit hook, `test_signal_coverage` |
 | `calictl/overrides.py` (offsets/ranges/frame bytes) | golden vectors + C header + semantics/control vectors | `codec-parity` CI, `codec-fresh` pre-commit hook |
-| `protocol/signals.yaml` (catalog) | semantics emit + dashboard if surfacing changed | `test_signal_coverage`, auditor |
+| `protocol/signals.yaml` (catalog) | semantics emit + dashboard if surfacing changed; `gen_signal_matrix`, `gen_features` | `test_signal_coverage`, auditor |
 
 ## Steps (in order)
 
@@ -29,9 +29,14 @@ order of operations so you fix things forward instead of chasing red CI.
    python3 -m tools.gen_c_dict            # csrc/codec_dict.h — NEVER hand-edit
    python3 -m tools.gen_semantics_vectors # tests/vectors/semantics.json (webui twin)
    python3 -m tools.gen_control_vectors   # tests/vectors/control.json (ESP control)
+   python3 -m tools.gen_lora_dict
+   python3 -m tools.gen_frame_layouts --out docs/protocol/frame-layouts.md
+   python3 -m tools.gen_wireshark_dissector --out docs/protocol/vwcamper.lua
+   python3 -m tools.gen_signal_matrix --out docs/protocol/signal-matrix.md
+   python3 -m tools.gen_features
    ```
 
-   Stage every output with your change. Verify: `tools/ci.sh codec-fresh` exits 0 (runs all five `--check`s).
+   Stage every output with your change. Verify: `tools/ci.sh codec-fresh` exits 0 (runs all six `--check`s; the pages under `docs/` are checked by the test suite).
    Generation fails loudly (that's correct, fix the cause) if a pinned-length control
    function has an unplaced field or a valid value ≥ 32.
 3. **Catalog every new/changed field** — edit `protocol/signals.yaml` (`python3 -m tools.audit_signals --seed`

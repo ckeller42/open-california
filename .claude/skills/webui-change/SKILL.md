@@ -50,10 +50,11 @@ If the change also touches a `cali_core/include/*.h` header (a web handler or ro
 - **Gate like the app** (greyed + reason) but the server gate in `command_precondition` is the real one.
 - **Screens are history entries:** `goto()` pushes state, the URL hash names the screen (`#devicestatus`,
   `#satsettings`, `#<function>`; a reload stays there), back/swipe stay in the app; `#pair` is an action.
-- **Pairing lives in exactly three places:** the unpaired banner, Device status' Camper-unit card, the
-  satsettings Camper-unit box — never in the ⋮ menu.
+- **Pairing starts in three places:** the unpaired banner, Device status' Camper-unit card, the setup
+  wizard's Pair step (plus the `#pair` link). The satsettings Camper-unit box only links to Device
+  status. Never in the ⋮ menu.
 - **External sensors** (`ext`) are placed by `type` via `EXT_TYPES` (Energy: Victron, Vehicle: Govee);
-  rows lead with the alias, a default alias (= the type id) shows no prefix; power rows read "W · A · V".
+  rows lead with the display name, else the alias; a default alias (= the type id) shows no prefix; power rows read "W · A · V".
 
 ## Review lens
 

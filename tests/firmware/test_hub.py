@@ -41,6 +41,7 @@ def test_seal_open_roundtrip():
 
     .. test:: hub frame seals and opens, wire layout ver|dir|nonce12|ct|tag16
        :id: T_FW_HUB_ROUNDTRIP
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, SEAL, "open 2 2")
     frame = r[2][0]
@@ -57,6 +58,7 @@ def test_open_rejects_flipped_tag():
 
     .. test:: hub frame with a flipped tag bit or a bad version is rejected
        :id: T_FW_HUB_TAG
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, SEAL, "flip", "open 2 2", "flip", "open 2 2", "badver", "open 2 2")
     assert r[4][0] == "-1"
@@ -69,6 +71,7 @@ def test_open_rejects_replay():
 
     .. test:: hub frame replay and an older counter in the same session are rejected
        :id: T_FW_HUB_REPLAY
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, SEAL, "open 2 2", "open 2 2", SEAL, SEAL, "open 2 2", "open 2 2")
     assert [r[3][0], r[4][0]] == [str(N), "-1"]
@@ -80,6 +83,7 @@ def test_new_session_restarts_counter():
 
     .. test:: hub: a new peer session restarts the replay counter
        :id: T_FW_HUB_SESSION
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, "peer 1 0", SEAL, SEAL, "open 2 2", "seal 1 1 " + PT, "open 2 2", "open 2 2")
     assert [r[5][0], r[7][0], r[8][0]] == [str(N), str(N), "-1"]
@@ -90,6 +94,7 @@ def test_old_session_replay_rejected():
 
     .. test:: hub: a replayed frame of an older peer session is rejected
        :id: T_FW_HUB_PINGPONG
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, "peer 1 0", SEAL, "keep", "open 2 2", "seal 1 1 " + PT, "open 2 2", "use", "open 2 2")
     assert [r[5][0], r[7][0], r[9][0]] == [str(N), str(N), "-1"]
@@ -100,6 +105,7 @@ def test_interleaved_senders_accepted():
 
     .. test:: hub: interleaved senders in one dir are all accepted
        :id: T_FW_HUB_INTERLEAVE
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(
         *SETUP,
@@ -121,6 +127,7 @@ def test_older_session_higher_counter_accepted():
 
     .. test:: hub: a fresh frame of an earlier session is accepted
        :id: T_FW_HUB_FRESH
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(
         *SETUP, "peer 1 0", SEAL, "open 2 2", SEAL, "keep", "seal 1 1 " + PT, "open 2 2", "use", "open 2 2"
@@ -133,6 +140,7 @@ def test_wrong_direction_rejected():
 
     .. test:: hub: the opener rejects a dir it does not expect
        :id: T_FW_HUB_DIR
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, SEAL, "open 2 4", "open 2 10", "open 2 2")
     assert [r[3][0], r[4][0], r[5][0]] == ["-1", str(N), "-1"]  # 10 = dirs 1,3 ; then the replay
@@ -143,6 +151,7 @@ def test_counter_rotates_session():
 
     .. test:: hub: a new session before the counter wraps
        :id: T_FW_HUB_ROTATE
+       :links: R_FW_REMOTE_HUB
     """
     r = _run("load 0", SEAL, "setctr 0 4294967295", SEAL)
     a, b = r[1][0], r[3][0]
@@ -154,6 +163,7 @@ def test_rekey_store_failure_keeps_key():
 
     .. test:: hub: rekey keeps the old key when the store fails
        :id: T_FW_HUB_REKEY_FAIL
+       :links: R_FW_REMOTE_HUB
     """
     r = _run("load 0", "kvfail 1", "rekey 0", "key 0", "kvfail 0", "rekey 0")
     assert r[2] == ["-1"] and r[3] == r[0] and r[5] != r[0]
@@ -168,6 +178,7 @@ def test_key_persists():
 
     .. test:: hub data key is made once and persists in KV
        :id: T_FW_HUB_KEY
+       :links: R_FW_REMOTE_HUB
     """
     r = _run("load 0", "reload 0", "key 0")
     assert r[0] == r[1] == r[2] and len(r[0][0]) == 32 and r[0][0] != "00" * 16
@@ -178,6 +189,7 @@ def test_rekey_changes_key():
 
     .. test:: rekey makes and stores a new key; frames of the old key no longer open
        :id: T_FW_HUB_REKEY
+       :links: R_FW_REMOTE_HUB
     """
     r = _run(*SETUP, SEAL, "rekey 0", "reload 0", "open 2 2", "peer 2 0", "open 2 2")
     assert r[3][0] != r[0][0] and r[4] == r[3]
@@ -190,6 +202,7 @@ def test_big_frame_8kb():
 
     .. test:: an 8 KB WiFi frame seals and opens (aead cap lifted)
        :id: T_FW_HUB_BIG
+       :links: R_FW_REMOTE_HUB
     """
     assert _run("load 0", "big 0")[1] == ["8192", str(8192 + 30), "1"]
 
@@ -203,6 +216,7 @@ def test_qr_text():
 
     .. test:: hub QR text OCH1*van*url*user*pass*key
        :id: T_FW_HUB_QR
+       :links: R_FW_REMOTE_HUB
     """
     key = "00112233445566778899aabbccddeeff"  # gitleaks:allow (a test vector, not a key)
     assert _run(f"qr van1 wss://h:8884/mqtt u p {key}")[0] == [f"OCH1*van1*wss://h:8884/mqtt*u*p*{key}"]
@@ -238,6 +252,7 @@ def test_rpc_get_state(rpc_cli):
 
     .. test:: hub rpc runs a GET through cali_web_handle
        :id: T_FW_HUB_RPC_GET
+       :links: R_FW_REMOTE_HUB
     """
     res, _ = _rpc(rpc_cli, {"id": 7, "m": "GET", "p": "/api/state", "b": None, "t": NOW})
     assert res["id"] == 7 and res["s"] == 200
@@ -254,6 +269,7 @@ def test_rpc_command_resumes(rpc_cli):
 
     .. test:: hub rpc re-asks a pending handler until it answers
        :id: T_FW_HUB_RPC_PENDING
+       :links: R_FW_REMOTE_HUB
     """
     body = CMD
     setup = [*ONLINE, "ctl pending", "ctldone ok 2"]
@@ -293,6 +309,7 @@ def test_rpc_stale_time(rpc_cli):
 
     .. test:: hub rpc rejects a request more than 120 s off the device clock
        :id: T_FW_HUB_RPC_STALE
+       :links: R_FW_REMOTE_HUB
     """
     res, _ = _rpc(rpc_cli, {"id": 5, "m": "GET", "p": "/api/state", "b": None, "t": NOW - 600_000})
     assert (res["id"], res["s"], res["b"]) == (5, 408, "stale")
@@ -315,6 +332,7 @@ def test_rpc_no_state_change_without_ntp(rpc_cli):
 
     .. test:: hub rpc refuses a state change while the ESP has no SNTP time
        :id: T_FW_HUB_RPC_NO_TIME
+       :links: R_FW_REMOTE_HUB
     """
     no_ntp = ["wifi online home 1.2.3.4 -60", "joined 1", "ctl ok"]
     res, other = _rpc(rpc_cli, {"id": 8, "m": "POST", "p": "/api/command", "b": CMD, "t": NOW}, no_ntp)
@@ -354,6 +372,7 @@ def test_rpc_escapes_roundtrip_into_router(rpc_cli):
 
     .. test:: hub rpc decodes the body string and escapes the response body byte-exact
        :id: T_FW_HUB_RPC_ESCAPES
+       :links: R_FW_REMOTE_HUB
     """
     body = '{"function":"cooler","what":"power","value":"a\\"b\\\\c\u00e9","confirm":true}'  # the router sees a"b\cé
     res, other = _rpc(
@@ -456,6 +475,7 @@ def test_new_key_resets_the_lora_command_counter():
 
     .. test:: a new hub key restarts the LoRa command counter
        :id: T_FW_HUB_LORA_CTR
+       :links: R_FW_REMOTE_HUB
     """
     r = _run("lcr", "load 0", "lcr", "lcset", "reload 0", "lcr", "rekey 0", "lcr")
     assert r[0] == ["-"] and r[2] == ["0000"] and r[5] == ["0009"] and r[7] == ["0000"]
@@ -564,6 +584,7 @@ def test_app_parity():
 
     .. test:: hub frames are byte-compatible between hub.c and the remote app's hub.js in both directions
        :id: T_FW_HUB_APP_PARITY
+       :links: R_FW_REMOTE_HUB
     """
     p = subprocess.Popen(
         [str(build_host("hub_cli"))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True

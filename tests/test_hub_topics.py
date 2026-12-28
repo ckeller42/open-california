@@ -17,7 +17,7 @@ BRIDGE = (ROOT / "bridge" / "src" / "index.js").read_text()
 
 
 def doc_rows():
-    """{user: {"publish": set, "subscribe": set}} from the table rows "| `user` | who | publish ...; subscribe ... |"."""
+    """``{user: {"publish": set, "subscribe": set}}`` from the rows ``| `user` | who | publish ...; subscribe ... |``."""
     rows = {}
     for user, perms in re.findall(r"^\s*\| `(van|app|bridge)` \| [^|]+ \| ([^|]+) \|\s*$", DOC, re.M):
         got = {"publish": set(), "subscribe": set()}
@@ -60,10 +60,22 @@ def test_app_uses_exactly_its_permissions():
 
 
 def test_van_uses_exactly_its_permissions():
+    """
+    .. test:: The van login's documented topics are exactly the ones the satellite uses
+       :id: T_HUB_TOPICS_VAN
+       :links: R_HUB_INFRA, R_FW_REMOTE_HUB
+    """
     assert van_topics() == doc_rows()["van"]
 
 
 def test_bridge_publishes_inside_its_permission_and_the_app_hears_it():
+    """The topic part only; ``bridge/test/bridge.test.mjs`` (``tools/ci.sh bridge``) proves the secret,
+    the port filter and the sealing.
+
+    .. test:: The bridge publishes on oc/<van>/lora/<fport>, inside its login's permission
+       :id: T_HUB_TOPICS_BRIDGE
+       :links: R_HUB_BRIDGE, R_HUB_INFRA
+    """
     assert re.search(r"topic: `oc/\$\{env\.VAN\}/lora/\$\{u\.f_port\}`", BRIDGE), "bridge topic moved"
     assert doc_rows()["bridge"] == {"publish": {"lora/#"}, "subscribe": set()}
     assert "lora/+" in app_topics()["subscribe"]  # one level: lora/<fport>

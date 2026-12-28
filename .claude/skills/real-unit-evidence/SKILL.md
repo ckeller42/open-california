@@ -98,7 +98,7 @@ change + its test. When calictl's behaviour changes: DECISIONS. No row is option
 | simulation | `tools/mock_unit.py` / `tools/fake_unit_peripheral.py` match the capture; test whose docstring cites the capture (`.. test::` id **registered in `docs/api.md`**); `tools/scenarios/<fn>/<case>.yaml` for a byte-identical frame |
 | older contradicted rows | mark **CORRECTED <date>** / superseded with the reason; never delete silently |
 
-Then `tools/ci.sh` (includes the sphinx `-W` docs build) before the PR.
+Then `tools/ci.sh` and `tools/ci.sh docs` (the sphinx `-W` build) before the PR.
 
 ## 5. Privacy
 

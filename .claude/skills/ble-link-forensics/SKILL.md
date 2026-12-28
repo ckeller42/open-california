@@ -10,7 +10,7 @@ description: Use when a BLE link to the camper unit drops, reconnects in a loop,
 A link drop has a cause on the wire and a time signature. **Measure both sides with timestamps, then
 change one variable at a time.** Theories without a timing measurement cost days; the ESP parked "kick"
 (#264/#279) fell in about an hour once the drop times were measured and buspi's held link was captured
-with btmon. Facts: `docs/firmware.md` "The unit's own ATT requests (GATT server on, #264)" and the
+with btmon. Facts: `docs/firmware.md` "ATT requests from the unit (GATT server)" and the
 2026-10-09/10 rows in `docs/business-logic/evidence-ledger.md`.
 
 ## Method

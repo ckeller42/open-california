@@ -578,7 +578,7 @@ and without the neutral follow-up. See [control-and-actuation.md §1](https://ck
 
 ````{spec} Cooler command: the app-faithful frame, then the applied-check
 :id: S_SEQ_COOLER
-:status: mock-only
+:status: live-verified
 :links: R_COOLER_APP_FRAMES, R_ONOFF_STRICT, R_ACTUATE_ARM, R_POST_WRITE_CHECK, R_PERSISTENT_SESSION, R_APP_FIDELITY
 
 **Contract.** A cooler command (`power`, `level`, `mode`, `timer_set`, `timer_start`,
@@ -641,8 +641,8 @@ The real app sends these same frames to the real unit (level `ff74…` / `ff73�
 `ff47…` / `ff07…`, timer `f777…` / `df77…`, power `fd77…` / `fc77…`), and the unit accepts every
 one (no `0x0E`); the level writes actuate. `calictl`'s own cooler writes on the real unit
 (power, level, the quiet schedule) used an older frame that copied the unit's current state into
-the untargeted fields; `calictl` has not yet sent the app-faithful frame to the real unit itself,
-so the status stays `mock-only` ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). See
+the untargeted fields. `calictl` itself has not yet sent the app-faithful frame to the real unit; the
+satellite has (cooler power), so the status is `live-verified` ([evidence ledger](https://ckeller42.github.io/open-california/business-logic/evidence-ledger.html)). See
 [DECISIONS.md](https://ckeller42.github.io/open-california/business-logic/DECISIONS.html) and [control-and-actuation.md §5](https://ckeller42.github.io/open-california/business-logic/control-and-actuation.html).
 
 ## Lighting SET and neutral flush

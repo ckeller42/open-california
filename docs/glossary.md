@@ -72,7 +72,7 @@ Signal catalog
 
 Function
   One of the unit's 14 feature areas such as cooler, camping mode, lighting, air heater, water,
-  energy or roof. Each has a state and a control characteristic.
+  energy or roof. Each has a state characteristic; most also have a control characteristic.
 
 GATT characteristic
 GATT char

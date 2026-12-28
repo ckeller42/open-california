@@ -30,8 +30,8 @@ There are two layers, and they wrap the **same state model**.
    `build_unit()` returns a `FakeUnit` that holds a `MockCamperUnit` and exposes its GATT surface
    through a [Bumble](https://google.github.io/bumble/) peripheral: it advertises `VWCAMPER` from a
    rotating private address, pairs with LE Secure Connections passkey entry (displaying a fresh
-   passkey per attempt), refuses new bonds while its pairing screen is closed, and holds one
-   connection at a time. This is what makes pairing, SMP and link-layer behaviour testable — over a
+   passkey per attempt), refuses new bonds while its pairing screen is closed, and serves
+   several connections at once, like the real unit (`one_slot=True` restores a single link). This is what makes pairing, SMP and link-layer behaviour testable — over a
    virtual radio (Bumble `LocalLink`), over the emulator's netsim, or over a real BLE dongle.
 
 Use layer 1 when you want the GATT/control logic (`device`/`cli`/`serve`); use layer 2 when the

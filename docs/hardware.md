@@ -78,19 +78,19 @@ table below is the coarse per-function characteristic map for orientation:
 * - stairs
   - `1800`
   - `1800`, `1802`
-  - —
+  - `1801`
 * - satelliteantenna
   - `1900`
   - `1900`, `1902`–`1905`
-  - —
+  - `1901` (`calictl` sends none)
 * - roofaircondition
   - `2000`
   - `2000`, `2002`
-  - —
+  - `2001`
 * - livingroomheater
   - `2100`
   - `2100`, `2102`
-  - —
+  - `2101`
 * - generalpurposesignals
   - `f000`
   - `f000`, `f001`

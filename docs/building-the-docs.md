@@ -43,7 +43,7 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   nothing is published from a PR. The default `tools/ci.sh` gate does not build the docs — run
   `tools/ci.sh docs` (or `sh docs/build_site.sh` where sphinx and doxygen are installed) locally.
 - **On `main`:** `.github/workflows/docs.yml` runs on a push to `main` that touches `docs/**`,
-  `calictl/**`, `tests/**`, `firmware/components/cali_core/include/**`, `firmware/Doxyfile`, `tools/gen_c_dict.py`, `tools/gen_codec_vectors.py` or the workflow itself (plus a manual `workflow_dispatch`).
+  `calictl/**`, `tests/**`, `firmware/components/cali_core/include/**`, `firmware/components/cali_lora/include/**`, `firmware/Doxyfile`, `tools/gen_c_dict.py`, `tools/gen_codec_vectors.py` or the workflow itself (plus a manual `workflow_dispatch`).
 - **Deploy:** its `build` job runs `sh docs/build_site.sh docs/_build/html` (both builds, `-W`) with
   `docs/requirements.txt` on Python 3.13, uploads the result as a Pages artifact, and the `deploy`
   job publishes it with `actions/deploy-pages` to <https://ckeller42.github.io/open-california/>.
@@ -52,7 +52,7 @@ sh docs/build_site.sh                    # full site: product docs + the evidenc
   instead.
 - **Screenshots** in `docs/screenshots/` are not built here: `.github/workflows/screenshots.yml`
   re-renders them over the mock unit on a push to `main` that touches `calictl/webui/**`,
-  `calictl/semantics.py`, `tools/ux_gallery.py` or `tools/mock_unit.py`, and commits them to
+  `calictl/semantics.py`, `tools/ux_gallery.py`, `tools/mock_unit.py` or `firmware/web/index_gen.html`, and commits them to
   the `screenshots` branch (`main` takes changes only through PRs). The docs and the README
   reference these shots straight from that branch by raw URL, so every surface always shows the
   current build and no CI-rendered copy is committed to `main` (only the hand-made shots —
@@ -124,6 +124,9 @@ jobs `build` and `deploy`.
 - Add each new autodoc'd module/function to `docs/api.md` (an `auto*::` line inside one of its
   ```` ```{eval-rst} ```` blocks) so its needs are collected.
 - `needs_id_required = True` — every need must have an explicit ID.
+- Every requirement has a test and every test has a `:links:`: `tests/test_needs_docstrings.py` fails
+  otherwise. A requirement with `:status: open` or `retired` needs no test. A known gap stands with its
+  reason in `UNTRACED` of that file, and the entry fails as soon as the gap is closed.
 - Verify a trace resolved: `needs.json` → the req's `links_back` lists its test.
 
 ## Diagrams and requirements

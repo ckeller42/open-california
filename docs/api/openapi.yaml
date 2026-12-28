@@ -43,6 +43,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/State" }
+        "304":
+          description: Unchanged — the `ETag` matches the request's `If-None-Match` (no body).
         "500":
           description: Failed to build state.
           content:
@@ -61,7 +63,7 @@ paths:
               schema: { type: object, additionalProperties: true }
   /api/command:
     post:
-      summary: Actuate a vehicle control (the only writing endpoint)
+      summary: Actuate a vehicle control
       description: |
         Bridge a control write to the BLE path under the daemon's lock. Safety-sensitive functions
         (`x-confirm-required`: currently `roof`, `airheater`) require `confirm: true`. Rejected with
@@ -87,10 +89,14 @@ paths:
         "400":
           description: >
             Malformed request — `bad_request` (bad/oversized Content-Length),
-            `bad_json` (unparseable body), `missing_function_or_what`, or `confirm_required`.
+            `bad_json` (unparseable body), `missing_function_or_what`, `confirm_required`, or
+            calictl's own range or grammar message (free text).
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/Error"
+                  - $ref: "#/components/schemas/CommandError"
               examples:
                 missing: { value: { error: missing_function_or_what } }
                 confirm: { value: { error: confirm_required } }
@@ -288,6 +294,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PairingState" }
+        "500":
+          description: Failed to read the pairing state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: pairing_failed }
     post:
       summary: Drive the guided-pairing wizard (not a vehicle write)
       description: |
@@ -346,6 +358,12 @@ components:
                  bad_json, read_only, missing_function_or_what, confirm_required, command_failed,
                  bad_action, session_failed, bad_enabled, auto_camper_failed, bad_passkey,
                  pairing_failed, roof_view_failed, bad_ux, too_large]
+    CommandError:
+      type: object
+      description: A refused command value — `error` is calictl's own range or grammar message.
+      required: [error]
+      properties:
+        error: { type: string }
     State:
       type: object
       description: |
@@ -382,12 +400,13 @@ components:
           description: True if the daemon rejects control writes.
         session:
           type: string
-          description: BLE session state.
-          enum: [off, connecting, up, degraded, asleep]
+          description: BLE session state (`satellite` = `serve --no-ble`, the ESP32 satellite has the link).
+          enum: [off, connecting, up, degraded, asleep, satellite]
         session_mode:
           type: string
           description: '"auto" (activity-scoped), "release" (user disconnected), or "off".'
           enum: [auto, release, off]
+        paired: { type: boolean, description: Whether a camper unit is paired. }
         auto_camper: { $ref: "#/components/schemas/AutoCamperMeta" }
         firmware:
           type: object
@@ -442,23 +461,6 @@ components:
               properties:
                 ts: { type: number }
                 msg: { type: string }
-    History:
-      type: object
-      required: [samples, gap_s, now, hours]
-      properties:
-        samples:
-          type: array
-          description: '[epoch_s, volts, amps] triples, oldest first.'
-          items:
-            type: array
-            items: { type: number }
-            minItems: 3
-            maxItems: 3
-        gap_s:
-          type: number
-          description: Absence longer than this = break the plotted line (van asleep), not held flat.
-        now: { type: number, description: Server epoch seconds at query time. }
-        hours: { type: integer, description: The effective (clamped) window. }
     CommandRequest:
       type: object
       required: [function, what]
@@ -505,8 +507,8 @@ components:
       required: [ok, mode, session]
       properties:
         ok: { type: boolean }
-        mode: { type: string, enum: [auto, release] }
-        session: { type: string, enum: [off, connecting, up, degraded, asleep] }
+        mode: { type: string, enum: [auto, release, off] }
+        session: { type: string, enum: [off, connecting, up, degraded, asleep, satellite] }
     RoofViewRequest:
       type: object
       required: [action]
@@ -551,7 +553,7 @@ components:
         attempts: { type: integer, description: Pair attempts made this run (carries into `bonded` on success; resets only on action=start, action=cancel, or action=reset). }
         error:
           type: [string, "null"]
-          enum: [null, timeout, pairing_failed, verify_failed]
+          enum: [null, timeout, connect_failed, pairing_failed, verify_failed]
         address:
           type: [string, "null"]
           description: >

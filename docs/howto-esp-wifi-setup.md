@@ -149,7 +149,7 @@ O->>P: Done
 | **Sensors** | Every Govee sensor the satellite hears, each with a name. |
 | **Remote access** | Optional, for control from anywhere, in two independent parts. **Over the internet** ([How to set up the remote hub](howto-remote-hub.md#the-broker-emqx-cloud-serverless); it needs your own MQTT broker): the *Remote hub* form (broker address, van name, van and app login, the same as the card in *Satellite settings*) with its status. When the hub is not connected, the status says why and what to check. When it says *Connected*, the step shows the link to the remote app, how to install it (iPhone: Safari → *Share* → *Add to Home Screen*; Android: Chrome → ⋮ → *Install app*; the icon is called **OC Remote**), what to do in the app (⋮ → *Scan the van's code*, and on the satellite hold the screen 3 s for the app's code and 3 s again for *The van's code*), and to come back to Safari and tap *Next*. **Over LoRa** ([LoRa how-to](howto-lora-remote-setup.md)): the switch *This satellite has the LoRa module*; when it is on, the step says to choose *Set up LoRa* in the remote app, which needs a TTN account and a full-rights key. Each part can be skipped. |
 | **Home** | *Add to Home Screen* (see below), and a check whether `calictl-esp.local` opens on your phone. If not, the step suggests a fixed address (a DHCP reservation in your router). It names the icons: this page's icon is called **OC Van** (the satellite's settings, works in the van's WiFi); with the hub set up, **OC Remote** from the step before is for control from anywhere. |
-| **Done** | A checklist, with a *Remote hub* row. A row you skipped says *not set up* and links to *Satellite settings* (the *Remote hub* row: back to *Remote access*). |
+| **Done** | A checklist, with a *Remote hub* row. A row you skipped says *skipped*; a part that is not configured says *not set up*. Such a row links to *Satellite settings* (the *Remote hub* row: back to *Remote access*). |
 
 `````{spec} The setup wizard's steps in the web UI
 :id: S_UI_SETUP_WIZARD_STATES
@@ -222,7 +222,7 @@ app (greyed, with the hint *Only via buspi or the app*). Controls work only on y
 never over the setup hotspot (see [Control from the satellite](#control-from-the-satellite)).
 Device and WiFi details are in the ⋮ menu, **Device status**, one card per device: *Camper unit*
 (connection, last update, pairing with **Pair…** / **Unpair…**, the unit's firmware) and *Satellite*
-(firmware, WiFi network · IP · signal, uptime, storage, battery, resources). Its **Satellite
+(firmware, WiFi network · IP · signal, uptime, clock, storage, battery, **Diagnostics ›**). Its **Satellite
 settings ›** button opens the satellite's own settings (**<http://calictl-esp.local/#satsettings>**): WiFi
 (**Change network…**), restore camping after you park, screen, the firmware update, usage data and
 sensors.
@@ -288,8 +288,8 @@ Things to expect:
   unit's state once the satellite reconnects); *write_timeout* that it never answered.
 - **The wake-up light takes the time from your phone or laptop**, like the app: the page sends its
   own clock with every wake-up edit, and the light comes on at the time you typed, in your device's
-  time zone. A device with a wrong clock or time zone sets a wrong wake-up time — the satellite has
-  no clock of its own and does not check. Until the unit has reported its wake-up settings, only
+  time zone. A device with a wrong clock or time zone sets a wrong wake-up time — the satellite
+  uses only your device's clock for this and does not check it. Until the unit has reported its wake-up settings, only
   the time can be changed (the rest of the card is greyed with *Wake-up settings not known yet*):
   change the time and the satellite first asks the unit for its settings, as the app does (about
   2 s), then sets the new time with them. If the unit does not answer with them, the edit is
@@ -316,10 +316,10 @@ shows the second QR code (see [First-time setup](#first-time-setup)). The texts 
 | **Camper** | *verbunden · Daten vor 1 s* — linked, and how old the last reading is | *verbinde …* (connecting); *Kopplung läuft …* (pairing); *Code der Einheit eingeben* (type the code the unit shows); *verbunden · Heizung: Max. Betriebsdauer erreicht* (the unit stopped or refused the air heater with its heating-time lock; it starts again after the van has driven); *verbunden · Heizungsfehler 3* (another heater error code). The heater texts stay until the heater runs again, because the unit clears its error code after a few seconds | *Verbindung verloren, verbinde neu* (link lost, reconnecting); *keine Daten seit 95 s* (linked, but no reading for more than 90 s); *Kopplung fehlgeschlagen* (pairing failed) | *nicht gekoppelt* — not paired yet |
 
 The screen lights up when you **tap it** (that tap only wakes it, it presses nothing), when you
-**reach toward it**, or when a row turns amber or red; it dims after **60 seconds** and goes dark
+**reach toward it**, when the satellite is **moved**, or when a row turns amber or red; it dims after **60 seconds** and goes dark
 after **5 minutes**. How bright it is follows the room light — dim in a dark van, bright in
-daylight. The *Screen* box in **Satellite settings** shows it and switches the
-room-light brightness and the wake-on-hand off or on; − / + makes it a little darker or brighter. Each row has room for two lines; only an unusually long network name is cut
+daylight. The *Screen* box in **Satellite settings** shows it and has a
+switch for each: *Brightness from room light*, *Wake when a hand is near* and *Wake on motion*; − / + makes it a little darker or brighter. Each row has room for two lines; only an unusually long network name is cut
 with "…" — the camper UI shows it in full.
 
 ## If your network is out of reach
@@ -424,7 +424,7 @@ back**. The replies you'll see:
 | "Device not reachable" banner on the page | The page lost contact with the satellite: your phone left its network (e.g. the setup hotspot closed after the satellite joined your WiFi). Rejoin the right network and reload. |
 | <http://calictl-esp.local> doesn't open | Use the IP address from your router's device list or `wifi status` (see [Finding the satellite](#finding-the-satellite-on-your-network)). |
 | The page is slow with several tabs open | The satellite answers one request at a time. Keep one tab open. |
-| *Link to the camper unit: not connected* | That is the Bluetooth side, not WiFi: the satellite is not paired yet, the camper unit is asleep, or another device (the Pi, the app) holds the unit's only Bluetooth connection. Pair it from the page ([Pair the satellite with your camper unit](#pair-the-satellite-with-your-camper-unit)); the USB console's `pair` / `passkey <code>` does the same. |
+| *Link to the camper unit: not connected* | That is the Bluetooth side, not WiFi: the satellite is not paired yet, or the camper unit is asleep or out of range. Pair it from the page ([Pair the satellite with your camper unit](#pair-the-satellite-with-your-camper-unit)); the USB console's `pair` / `passkey <code>` does the same. |
 | *Not connected to the camper unit yet — try again in a few seconds* after tapping a control | The Bluetooth link is not armed yet (give it a few seconds after the unit connects) or the unit is out of reach / asleep. |
 | *Controls work only on your home WiFi — not over the setup hotspot* | You are on the setup hotspot. Put the satellite on your WiFi (above) and use <http://calictl-esp.local>. |
 | *The satellite is still sending the previous command — try again in a moment* | One command at a time; wait for the toast of the previous one. |
