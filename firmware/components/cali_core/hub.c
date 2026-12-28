@@ -106,6 +106,28 @@ int cali_hub_cfg_load(cali_hub_cfg_t *cfg) {
 
 int cali_hub_cfg_save(const cali_hub_cfg_t *cfg) { return cali_kv_set(CALI_HUB_CFG_KEY, cfg, sizeof *cfg) == 0 ? 0 : -1; }
 
+int cali_hub_app_url_ok(const void *url, size_t n) {
+    const char *u = url;
+    if (n <= 8 || n >= CALI_HUB_APP_URL_MAX || memcmp(u, "https://", 8) != 0) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (u[i] <= ' ' || u[i] > '~' || u[i] == '*') return 0;
+    return 1;
+}
+
+int cali_hub_app_url(char out[CALI_HUB_APP_URL_MAX]) {
+    size_t n = CALI_HUB_APP_URL_MAX - 1;
+    if (cali_kv_get(CALI_HUB_APP_URL_KEY, out, &n) == CALI_KV_OK && cali_hub_app_url_ok(out, n)) {
+        out[n] = 0;
+        return 1;
+    }
+    snprintf(out, CALI_HUB_APP_URL_MAX, "%s", CALI_HUB_APP_URL);
+    return 0;
+}
+
+int cali_hub_app_url_save(const char *url) {
+    return (*url ? cali_kv_set(CALI_HUB_APP_URL_KEY, url, strlen(url)) : cali_kv_erase(CALI_HUB_APP_URL_KEY)) == 0 ? 0 : -1;
+}
+
 size_t cali_hub_qr_text(char *out, size_t max, const cali_hub_cfg_t *cfg, const uint8_t key[16]) {
     char hex[33];
     const char *f[] = {cfg->van, cfg->url, cfg->app_user, cfg->app_pass};

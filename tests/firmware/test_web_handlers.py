@@ -3794,12 +3794,14 @@ HUB_CFG = {
     "app_user": "appuser",
     "app_pass": "apppass-secret",
 }
+OWN_APP = "https://oc-remote.example.workers.dev"
 HUB_NONE = {
     "configured": False,
     "van": "",
     "url": "",
     "user": "",
     "app_user": "",
+    "app_url": "",
     "online": False,
     "last_pub_s": None,
     "error": None,
@@ -3827,6 +3829,7 @@ def test_api_hub_get_hides_the_passwords_and_post_stores(web_cli):
         "url": "wss://h.example:8884/mqtt",
         "user": "vanuser",
         "app_user": "appuser",
+        "app_url": "",  # "": the project's app
         "online": False,
         "last_pub_s": None,
         "error": None,
@@ -3837,10 +3840,42 @@ def test_api_hub_get_hides_the_passwords_and_post_stores(web_cli):
         "last_pub_s": None,
         "error": None,
         "reason": None,  # ruling R45: why it is not connected (the host has no client)
-        "app_url": "https://open-california.github.io/",  # ruling R35: read-only, GET /api/hub has none
+        "app_url": "https://open-california.github.io/",  # ruling R35: the default
     }
     for r in rs:
         assert b"secret" not in r.body
+
+
+def test_api_hub_app_url_leads_to_the_owners_app(web_cli):
+    """The owner's own remote app: stored, kept when left out, "" = the project's again. A hub_cfg blob of the
+    size every earlier firmware stored still loads (280 bytes), so an update never loses the hub.
+
+    .. test:: POST /api/hub app_url sets, keeps and clears the app address of device.hub
+       :id: T_FW_HUB_APP_URL
+       :links: R_FW_HUB_APP_URL
+    """
+    longest = "https://" + "a" * 87
+    steps = [
+        dict(HUB_CFG, app_url=OWN_APP),
+        HUB_CFG,
+        dict(HUB_CFG, app_url=longest),
+        dict(HUB_CFG, app_url=""),
+    ]
+    script_ = [*STATION, "kvhex hub_cfg " + _hub_blob().hex(), ("GET", "/api/hub"), ("GET", "/api/state")]
+    for body in steps:
+        script_ += [("POST", "/api/hub", json.dumps(body)), ("GET", "/api/hub"), ("GET", "/api/state")]
+    rs, _ = script(web_cli, *script_)
+    assert [r.status for r in rs] == [200] * len(rs)
+    got = [(rs[0], rs[1])] + [(rs[i + 1], rs[i + 2]) for i in range(2, len(rs), 3)]
+    assert got[0][0].json()["configured"] is True
+    default = "https://open-california.github.io/"
+    assert [(g.json()["app_url"], s.json()["device"]["hub"]["app_url"]) for g, s in got] == [
+        ("", default),
+        (OWN_APP, OWN_APP),
+        (OWN_APP, OWN_APP),
+        (longest, longest),
+        ("", default),
+    ]
 
 
 def test_api_hub_key_makes_a_new_data_key(web_cli):
@@ -3908,6 +3943,12 @@ def test_api_hub_post_without_passwords_keeps_the_stored_ones(web_cli):
         ("app_user", "a*b"),
         ("app_pass", "x*y"),
         ("app_pass", "p" * 48),
+        ("app_url", "http://a.example"),
+        ("app_url", "javascript:alert(1)"),
+        ("app_url", "https://"),
+        ("app_url", "https://a b"),
+        ("app_url", "https://a*b"),
+        ("app_url", "https://" + "a" * 88),
     ],
 )
 def test_api_hub_post_validates(web_cli, field, value):
@@ -4100,6 +4141,7 @@ BACKUP_KEYS = {
     "wifi_ssid",
     "wifi_psk",
     "hub_cfg",
+    "hub_app_url",
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
@@ -4191,7 +4233,7 @@ def _full_store():
     return [
         *STATION,
         ("POST", "/api/wifi", '{"ssid":"van-wlan","psk":"example-psk-1"}'),
-        ("POST", "/api/hub", json.dumps(HUB_CFG)),
+        ("POST", "/api/hub", json.dumps(dict(HUB_CFG, app_url=OWN_APP))),
         ("POST", "/api/hub_key", '{"new_key":true}'),  # hub_key + lora_cmd_ctr
         "thinit",
         (
@@ -4365,6 +4407,7 @@ RESTORE_ORDER = [  # web.c BACKUP_KEYS order: the "restored" list
     "wifi_ssid",
     "wifi_psk",
     "hub_cfg",
+    "hub_app_url",
     "hub_key",
     "lora_cmd_ctr",
     "sens_list",
@@ -4455,6 +4498,8 @@ def test_restore_only_on_a_fresh_board(web_cli):
         _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(user="a*b")).decode()),  # the hub QR's separator
         _wifi_backup(hub_cfg=base64.b64encode(_hub_blob(van="x" * 24)).decode()),  # no NUL in the field
         _wifi_backup(hub_cfg=base64.b64encode(bytes(280)).decode()),  # every field empty
+        _wifi_backup(hub_app_url=base64.b64encode(b"http://a.example").decode()),  # not https://
+        _wifi_backup(hub_app_url=base64.b64encode(b"https://" + b"a" * 88).decode()),  # 96: too long
         _wifi_backup(hub_key=base64.b64encode(bytes(15)).decode()),
         _wifi_backup(sens_list=base64.b64encode(bytes([17]) + SENS_LIST[1:]).decode()),  # 17 entries
         _wifi_backup(sens_list=base64.b64encode(SENS_LIST[:-1]).decode()),

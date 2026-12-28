@@ -21,6 +21,14 @@ def test_the_file_has_the_api_hub_keys_and_the_format():
     }
 
 
+def test_app_url_is_checked_as_the_firmware_does():
+    assert build(URL, ENVV, app_url="https://a.example/")["app_url"] == "https://a.example/"
+    assert "app_url" not in build(URL, ENVV)
+    for bad in ("http://a.example", "https://", "https://a b", "https://a*b", "https://" + "a" * 88):
+        with pytest.raises(ValueError):
+            build(URL, ENVV, app_url=bad)
+
+
 def test_lora_adds_the_switch():
     assert build(URL, ENVV, lora=True)["lora"] is True
     assert "lora" not in build(URL, ENVV)

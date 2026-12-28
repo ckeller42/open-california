@@ -12,7 +12,7 @@ saved, then delete it. Usage::
 Environment: OC_HUB_VAN, OC_HUB_VAN_USER, OC_HUB_VAN_PASS, OC_HUB_APP_USER, OC_HUB_APP_PASS
 (and OC_HUB_URL when --url is not given).
 
-``--lora`` adds ``"lora": true``: the satellite's Save also turns its LoRa switch on. ``--ttn-cluster HOST``
+``--app-url https://…`` adds the address of your own copy of the remote app. ``--lora`` adds ``"lora": true``: the satellite's Save also turns its LoRa switch on. ``--ttn-cluster HOST``
 adds ``"ttn": {"cluster", "key"}`` for the remote app's "Set up LoRa" (its own "Load from file"); the key is a
 short-lived application key with all rights from OC_HUB_TTN_KEY. The app deletes it after the setup.
 """
@@ -36,7 +36,7 @@ ENV = {
 }
 
 
-def build(url: str, env: dict, lora: bool = False, ttn_cluster: str = "") -> dict:
+def build(url: str, env: dict, lora: bool = False, ttn_cluster: str = "", app_url: str = "") -> dict:
     """The file's object; raises ValueError for a missing value or one the firmware refuses."""
     if not url.startswith("wss://"):
         raise ValueError("the broker address must start with wss://")
@@ -45,6 +45,10 @@ def build(url: str, env: dict, lora: bool = False, ttn_cluster: str = "") -> dic
         if not env.get(var):
             raise ValueError(f"{var} is not set")
         out[key] = env[var]
+    if app_url:  # the owner's own copy of the remote app (firmware cali_hub_app_url_ok)
+        if len(app_url) > 95 or not re.fullmatch(r"https://[!-~]+", app_url):
+            raise ValueError("the app address must start with https:// and have at most 95 characters")
+        out["app_url"] = app_url
     if any("*" in v for v in out.values()):  # the hub QR's separator (firmware answers 400)
         raise ValueError("no value may contain *")
     if lora:  # Save also turns the satellite's LoRa switch on (its keys are made on the board)
@@ -67,9 +71,10 @@ def main() -> int:
     ap.add_argument(
         "--ttn-cluster", default="", help="TTS host for the app's Set up LoRa (key: OC_HUB_TTN_KEY)"
     )
+    ap.add_argument("--app-url", default="", help="https://… of your own copy of the remote app")
     a = ap.parse_args()
     try:
-        print(json.dumps(build(a.url, dict(os.environ), a.lora, a.ttn_cluster), indent=2))
+        print(json.dumps(build(a.url, dict(os.environ), a.lora, a.ttn_cluster, a.app_url), indent=2))
     except ValueError as e:
         print(f"make_hub_file: {e}", file=sys.stderr)
         return 1

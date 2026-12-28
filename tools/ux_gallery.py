@@ -51,7 +51,7 @@ APP_BUNDLE_HEADER = os.path.join(ROOT, "firmware", "web", "app_bundle_gen.h")
 ESP_FUNCTIONS = ("cooler", "water")
 APP_URL = "https://open-california.github.io/"  # device.hub.app_url (firmware CALI_HUB_APP_URL)
 # GET /api/hub before a config (web.c: never the two passwords)
-HUB_GET = {"configured": False, "van": "", "url": "", "user": "", "app_user": "", "online": False,
+HUB_GET = {"configured": False, "van": "", "url": "", "user": "", "app_user": "", "app_url": "", "online": False,
            "last_pub_s": None, "error": None}  # fmt: skip
 
 
@@ -550,7 +550,8 @@ def _experimental(dev, body):
 
 def _hub(dev, body):
     """POST /api/hub: the stub's broker answers at once, so the hub is configured and connected."""
-    dev.setdefault("hub", {}).update(configured=True, online=True, last_pub_s=0, error=None, reason=None)
+    dev.setdefault("hub", {}).update(configured=True, online=True, last_pub_s=0, error=None, reason=None,
+                                     app_url=body.get("app_url") or APP_URL)  # fmt: skip
 
 
 # The satellite's settings endpoints (web.c) as the Satellite-settings screen posts them: what each

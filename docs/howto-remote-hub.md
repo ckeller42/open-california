@@ -183,10 +183,9 @@ On the satellite's screen, each **3-second hold** shows the next screen, always 
 QR** → **the van's code** → the **LoRa code** (only with LoRa on). A tap closes the screen, and so do 120
 seconds. Light a dark screen with a tap first: the hold that wakes the screen does not count.
 
-```{important}
-**Skip the app QR, and the app link in the satellite's page.** Both open the project's own copy at
-`https://open-california.github.io/`, which cannot contact your broker. Use your app address from step 2.5.
-```
+The **app QR** and the app link in the satellite's page open the address that you save as **App address** in
+step 2. Without it they open the project's own copy at `https://open-california.github.io/`, which cannot
+contact your broker.
 
 1. **WiFi and pairing.** If the satellite is new, follow [How to put the ESP32 satellite on your
    WiFi](howto-esp-wifi-setup.md) first.
@@ -194,10 +193,14 @@ seconds. Light a dark screen with a tap first: the hold that wakes the screen do
 2. **The Hub form.** In the van's WiFi open the satellite's page, then **⋮ → Device status → Satellite
    settings**, card **Remote hub**. (The setup wizard shows the same form in its **Remote access** step.)
    Fill in the broker address `wss://<address>:8084/mqtt`, the van name, and the users and passwords of
-   `van` and `app` from step 1.6. Tap **Save**.
+   `van` and `app` from step 1.6. In **App address** put your app address from step 2.5. Tap **Save**.
+   If the form has no field **App address**, [update the
+   firmware](firmware.md#firmware-update-from-github-r_fw_ota), or open your app address by hand in step 3.
    **Check:** the status says **Connected**. If not, it says why: address not found, secure connection
    failed, login refused, or the broker does not answer.
-3. **Install the app.** Open **your app address** on the phone and add it to the home screen: on an iPhone in
+3. **Install the app.** Open your app on the phone: hold the satellite's screen for 3 seconds and scan the
+   **app QR** with the phone's camera, or type your app address. Check that the browser shows **your** address.
+   Add the page to the home screen: on an iPhone in
    Safari with *Share* → *Add to Home Screen*, on Android in Chrome with ⋮ → *Install app*. The icon is
    called **OC Remote**. Do the next steps inside the installed app: on an iPhone it has its own storage, so
    a code that Safari read never reaches it.
@@ -218,7 +221,7 @@ export OC_HUB_VAN=van1 OC_HUB_VAN_USER=van OC_HUB_APP_USER=app
 printf 'van password: '; read -rs OC_HUB_VAN_PASS; echo
 printf 'app password: '; read -rs OC_HUB_APP_PASS; echo
 export OC_HUB_VAN_PASS OC_HUB_APP_PASS
-(umask 077; python3 -m tools.make_hub_file --url wss://<address>:8084/mqtt > oc-hub.json)
+(umask 077; python3 -m tools.make_hub_file --url wss://<address>:8084/mqtt --app-url https://<your app address> > oc-hub.json)
 ```
 
 Move `oc-hub.json` to the phone. It holds the passwords in plain text: delete it from the phone and the
@@ -251,8 +254,9 @@ O->>P: Remote access, over LoRa - the LoRa switch on
 end
 rect rgb(240, 248, 235)
 Note over O,E: The remote app (still in Remote access)
-O->>P: open your app address, install, icon OC Remote
-O->>E: hold 3 s, twice - the van's code
+O->>E: hold 3 s - the app QR
+O->>P: camera, install, icon OC Remote
+O->>E: hold 3 s again - the van's code
 O->>P: OC Remote, Scan the van's code
 O->>P: OC Remote, Set up LoRa - check the TTN key
 O->>E: hold 3 s again - the LoRa code, scan it in OC Remote
@@ -289,8 +293,10 @@ E->>E: make the data key once (KV hub_key)
 E->>B: connect wss :8084 as van
 E->>B: publish oc/‹van›/online, sealed oc/‹van›/state (retained)
 E-->>O: step says Connected
-O->>P: open your app address, install the app, icon OC Remote
-O->>E: hold the screen 3 s, twice
+O->>E: hold the screen 3 s
+E-->>O: app QR: your app address
+O->>P: scan it with the camera, install the app, icon OC Remote
+O->>E: hold 3 s again
 E-->>O: hub QR: OCH1*van*url*app user*app pass*key
 O->>P: Scan the van's code
 P->>B: connect wss as app, subscribe oc/‹van›/online, state, res, lora/+
@@ -558,7 +564,8 @@ Note over P,E: the lost phone now has neither the key nor the login
   change it in the Hub card, build and publish your copy of the app again (steps 2.4 and 2.5) and, with
   LoRa, change `BROKER_WSS` (`wrangler.toml`, then `wrangler deploy`). New credentials mean a new app password: every phone
   scans the hub QR again after the Hub card is saved. The data key can stay.
-- **Cloudflare account gone:** sections 2 and 4 again. The app gets a new address: install it again on
+- **Cloudflare account gone:** sections 2 and 4 again. The app gets a new address: save it as **App address**
+  in the Hub form, install the app again on
   every phone and scan the van's code. The bridge's URL changes too: change it in the TTN webhook.
 - **TTN account gone:** the LoRa how-to again from section 1.
 

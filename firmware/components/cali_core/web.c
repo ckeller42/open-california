@@ -258,9 +258,10 @@ static void hub_status_members(cali_json_t *j, int configured) {
 }
 
 /* device.hub: the status, "reason" (why it is not connected, null: connected or not known; ruling R45) and
- * "app_url" (the remote app, read-only, also before a config: ruling R35) */
+ * "app_url" (the remote app, the owner's own or the project's, also before a config: ruling R35) */
 static void hub_status_json(cali_json_t *j) {
     static const char *const WHY[] = {NULL, "dns", "tls", "auth", "unreachable"};
+    char app[CALI_HUB_APP_URL_MAX];
     cali_hub_cfg_t c;
     cali_hub_status_t st;
     cali_json_obj_begin(j);
@@ -270,7 +271,8 @@ static void hub_status_json(cali_json_t *j) {
     if (st.reason > 0 && st.reason < (int)N_OF(WHY)) cali_json_str(j, WHY[st.reason]);
     else cali_json_null(j);
     cali_json_key(j, "app_url");
-    cali_json_str(j, CALI_HUB_APP_URL);
+    (void)cali_hub_app_url(app);
+    cali_json_str(j, app);
     cali_json_obj_end(j);
     cali_wipe(&c, sizeof c);
 }
@@ -1620,13 +1622,16 @@ static void api_lora(const cali_http_req_t *req, cali_http_resp_t *resp) {
  * POST station only: {"url","van","user","app_user"} required, "pass"/"app_pass" optional (left out: the
  * stored one stays, the card cannot show it). Every field fits cali_hub_cfg_t and holds no '*' (the hub
  * QR's separator); url is the broker's wss:// URL (the ESP and the app both connect to it); van is one
- * MQTT topic level: [A-Za-z0-9_-] only. ---- */
-static const char *const K_HUB[] = {"url", "van", "user", "pass", "app_user", "app_pass"};
-enum { H_URL, H_VAN, H_USER, H_PASS, H_APP_USER, H_APP_PASS, H_N };
+ * MQTT topic level: [A-Za-z0-9_-] only. "app_url" optional: the owner's own remote app (KV hub_app_url), "" = the
+ * project's, left out = as stored; GET gives "" for the project's (R_FW_HUB_APP_URL). ---- */
+static const char *const K_HUB[] = {"url", "van", "user", "pass", "app_user", "app_pass", "app_url"};
+enum { H_URL, H_VAN, H_USER, H_PASS, H_APP_USER, H_APP_PASS, H_N, H_APP_URL = H_N };   /* H_N: the cali_hub_cfg_t fields */
 
 typedef struct {
     cali_hub_cfg_t c;
     size_t len[H_N];   /* the whole decoded lengths */
+    char app_url[CALI_HUB_APP_URL_MAX];
+    size_t app_url_len;
 } hub_req_t;
 
 static char *hub_slot(cali_hub_cfg_t *c, int i, size_t *cap) {
@@ -1640,6 +1645,7 @@ static char *hub_slot(cali_hub_cfg_t *c, int i, size_t *cap) {
 static int hub_field(cursor_t *c, int i, void *ctx) {
     hub_req_t *r = ctx;
     size_t cap;
+    if (i == H_APP_URL) return parse_str(c, r->app_url, sizeof r->app_url, &r->app_url_len);
     char *dst = hub_slot(&r->c, i, &cap);
     return parse_str(c, dst, cap, &r->len[i]);
 }
@@ -1690,6 +1696,8 @@ static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
         cali_json_str(&j, old.user);
         cali_json_key(&j, "app_user");
         cali_json_str(&j, old.app_user);
+        cali_json_key(&j, "app_url");
+        cali_json_str(&j, cali_hub_app_url(r.app_url) ? r.app_url : "");
         hub_status_members(&j, have);
         cali_wipe(&old, sizeof old);
         finish_json(&j, resp);
@@ -1704,7 +1712,7 @@ static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
         return;
     }
     memset(&r, 0, sizeof r);
-    seen = parse_body(req->body, req->body_len, K_HUB, H_N, hub_field, &r);
+    seen = parse_body(req->body, req->body_len, K_HUB, N_OF(K_HUB), hub_field, &r);
     if (seen < 0 || (seen & (1 << H_URL | 1 << H_VAN | 1 << H_USER | 1 << H_APP_USER)) !=
                         (1 << H_URL | 1 << H_VAN | 1 << H_USER | 1 << H_APP_USER)) {
         SET_CONST(resp, 400, ERR_BAD_JSON);
@@ -1713,9 +1721,9 @@ static void api_hub(const cali_http_req_t *req, cali_http_resp_t *resp) {
         if (!(seen & 1 << H_PASS)) memcpy(r.c.pass, old.pass, sizeof r.c.pass), r.len[H_PASS] = strlen(old.pass);
         if (!(seen & 1 << H_APP_PASS))
             memcpy(r.c.app_pass, old.app_pass, sizeof r.c.app_pass), r.len[H_APP_PASS] = strlen(old.app_pass);
-        if (!hub_valid(&r)) {
+        if (!hub_valid(&r) || (r.app_url_len && !cali_hub_app_url_ok(r.app_url, r.app_url_len))) {
             SET_CONST(resp, 400, ERR_BAD_VALUE);
-        } else if (cali_hub_cfg_save(&r.c) != 0) {
+        } else if (cali_hub_cfg_save(&r.c) != 0 || ((seen & 1 << H_APP_URL) && cali_hub_app_url_save(r.app_url) != 0)) {
             SET_CONST(resp, 500, ERR_STORE);
         } else {
             cali_hub_cfg_changed();
@@ -1853,6 +1861,7 @@ static const backup_key_t BACKUP_KEYS[] = {
     {CALI_WIFI_KEY_SSID, 1, NET_SSID_MAX, 0, 0, NULL},
     {CALI_WIFI_KEY_PSK, NET_PSK_MIN, NET_PSK_MAX, 0, 0, NULL},
     {CALI_HUB_CFG_KEY, sizeof(cali_hub_cfg_t), sizeof(cali_hub_cfg_t), 0, 0, hub_cfg_blob_ok},
+    {CALI_HUB_APP_URL_KEY, 9, CALI_HUB_APP_URL_MAX - 1, 0, 0, cali_hub_app_url_ok},
     {CALI_HUB_KEY_KEY, 16, 16, 0, 0, NULL},
     {CALI_LORA_CMD_CTR_KEY, 2, 2, 0, 0xffff, NULL},
     {"sens_list", 1, BACKUP_VAL_MAX, 0, 0, cali_sensors_restore_ok},

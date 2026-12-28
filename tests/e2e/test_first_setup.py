@@ -402,6 +402,7 @@ HUB_FORM = {
     "pass": "vanpass",
     "app_user": "appuser",
     "app_pass": "apppass",
+    "app_url": "https://oc-remote.example.workers.dev",
 }
 
 
@@ -444,7 +445,7 @@ def test_the_remote_step_saves_the_hub_then_shows_the_app(station_pending, local
         pg.click("#hub-save")
         expect(pg.locator("#hub-msg")).to_have_text(tr("Saved", lang))
         expect(app).to_be_visible()
-        expect(app.locator('a[href="https://open-california.github.io/"]')).to_be_visible()
+        expect(app.locator('a[href="%s"]' % HUB_FORM["app_url"])).to_be_visible()  # the owner's own app
         for text in (
             "iPhone: open the link in Safari, tap Share, then Add to Home Screen. The icon is called OC Remote.",
             "Then come back to this page and tap Next.",
@@ -460,7 +461,7 @@ def test_the_remote_step_saves_the_hub_then_shows_the_app(station_pending, local
 
 @pytest.mark.parametrize("locale,lang", LOCALES)
 def test_load_from_file_fills_the_hub_form_and_save_posts_it(station_pending, locale, lang):
-    """#555: an oc-hub.json (tools/make_hub_file.py) fills the six fields; nothing is sent before Save.
+    """#555: an oc-hub.json (tools/make_hub_file.py) fills the fields; nothing is sent before Save.
     Another file is refused with a reason and leaves the fields as they were."""
     with _page(station_pending, "/#setup/remote", locale) as pg:
         expect(pg.locator("#hub-status")).to_have_text(tr("Not set up", lang))
