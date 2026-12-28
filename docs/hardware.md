@@ -248,7 +248,7 @@ advertises as `GV5171`). According to the
 | Protection | IP65: rain is fine, immersion is not |
 | Accuracy | ±0.3 °C, ±3 % humidity |
 | Highest temperature | 60 °C (140 °F) |
-| Bluetooth range | 60 m without obstacles; a metal van body shortens it |
+| Bluetooth range | 60 m without obstacles |
 | Battery life | up to a year |
 | Size | 6.3 × 3.5 × 2.3 cm |
 
@@ -262,7 +262,9 @@ Nothing may get between the pop-up roof and its seal. Fasten the thermometer and
 they cannot slip, then open and close the roof once while you watch that spot.
 ```
 
-Direct sun and a van that is still warm from the drive or the heater make the reading too high.
+Direct sun and a van that is still warm from the drive or the heater can make the reading too high.
+The metal body of the van shortens the Bluetooth range: check that the satellite hears the thermometer
+before you fasten it for good.
 
 ## Sinks
 
