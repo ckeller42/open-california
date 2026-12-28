@@ -1,4 +1,23 @@
-# open-california — documentation
+# Open California
+
+Open California shows your VW California T7 on a web page and lets you control it: water, batteries,
+fridge, lights, camping mode and heater, in English or German. It talks to the
+{term}`camper unit` over Bluetooth, runs on your own hardware and needs no cloud account.
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/light_00_dashboard.png
+:width: 32%
+:alt: Dashboard — status overview and feature tiles
+```
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/light_06_Energy.png
+:width: 32%
+:alt: Energy screen — batteries, voltages, currents and sources
+```
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/light_05_Water.png
+:width: 32%
+:alt: Water screen — fresh and grey tanks
+```
 
 ```{danger}
 **Use at your own risk — no warranty, no liability.** This software sends control
@@ -10,80 +29,106 @@ Volkswagen**; no VW intellectual property is distributed. MIT-licensed; see `LIC
 and `DISCLAIMER.md`.
 ```
 
-Reverse-engineered control + monitoring for the VW California T7 camper unit over BLE.
-Start with {doc}`features`: per function of the camper unit, what calictl shows, what it can
-control, where, and how well that is proven. {doc}`architecture` shows how the pieces fit.
+## 1. Choose your hardware
+
+Both choices serve the same web UI and pair with the camper on their own. You can start with one and
+add the other later: the camper accepts several Bluetooth clients at once, the vendor app included.
+
+| | A. ESP32 satellite | B. Raspberry Pi |
+|---|---|---|
+| **Choose it for** | a small box that runs by itself | history, dashboards and scripts |
+| **You need** | an M5Stack {term}`CoreS3 <Satellite>`, a USB-C data cable | a Raspberry Pi or another Debian computer with Bluetooth |
+| **Controls** | fridge, camping mode, lights, air heater, energy mode | the same, and everything else the unit accepts |
+| **History** | a log on a microSD card or in its own flash | InfluxDB and Grafana |
+| **Extras** | sensors, cabin thermostat, remote access | command line, HTTP API |
+| **Start here** | {doc}`howto-esp-first-flash` | {doc}`raspberry-pi-setup` |
+
+Not sure whether your van's functions are covered? {doc}`features` lists every value and command,
+and how well each one is proven.
+
+## 2. Follow the steps
+
+The **Next** link at the bottom of a page leads to the next step of your path. After the last step,
+go on with section 3.
+
+**A. ESP32 satellite**
+
+1. {doc}`howto-esp-first-flash` — put the firmware on the board, once, over USB.
+2. {doc}`howto-esp-wifi-setup` — connect it to your WiFi and pair it with the camper unit.
+3. {doc}`howto-esp-standalone` — power, updates and what its status rows mean.
+
+**B. Raspberry Pi**
+
+1. {doc}`raspberry-pi-setup` — one command installs calictl and pairs it with the camper unit. Then
+   switch on the [web UI](raspberry-pi-setup.md#web-ui); it is read-only until you allow control.
+2. {doc}`howto-pair-your-camper` — only to pair again later, from the web UI.
+
+## 3. Use it and add to it
+
+- {doc}`screenshots` — the screens, and the optional sensors.
+- {doc}`thermostat-controller` — hold the cabin at a temperature (experimental, satellite only).
+- {doc}`howto-lora-remote-setup` — read your van from anywhere, without internet in the van (satellite only).
+- {doc}`howto-remote-hub` — live values and a few commands from anywhere (satellite only).
+
+## Look something up
+
+{doc}`hardware` describes the van and the devices the project is tested on. {doc}`glossary`
+explains the terms.
+
+Want to change the code, or know how the protocol works? Go to {doc}`contributing`.
 
 ```{toctree}
-:maxdepth: 1
-:caption: Getting started
+:hidden:
+:caption: Start here
 
-What calictl does today <features>
-architecture
-raspberry-pi-setup
-howto-pair-your-camper
-howto-esp-first-flash
-howto-esp-wifi-setup
-howto-esp-standalone
-howto-lora-remote-setup
-howto-remote-hub
+Overview <self>
+What works today <features>
 ```
 
 ```{toctree}
-:maxdepth: 1
-:caption: Reference
+:hidden:
+:caption: A. ESP32 satellite
 
-hardware
-protocol
-firmware
-thermostat-controller
-ios-app
-ios-app-radio-checklist
-ios-app-siri-checklist
-ios-development-setup
-firmware-api
-screenshots
+1. Flash the board <howto-esp-first-flash>
+2. WiFi and pairing <howto-esp-wifi-setup>
+3. Everyday use <howto-esp-standalone>
+```
+
+```{toctree}
+:hidden:
+:caption: B. Raspberry Pi
+
+1. Install <raspberry-pi-setup>
+2. Pair again <howto-pair-your-camper>
+```
+
+```{toctree}
+:hidden:
+:caption: Use and extend
+
+The web UI <screenshots>
+Cabin thermostat <thermostat-controller>
+```
+
+```{toctree}
+:hidden:
+:caption: From anywhere
+
+1. LoRa <howto-lora-remote-setup>
+2. Remote hub <howto-remote-hub>
+```
+
+```{toctree}
+:hidden:
+:caption: Look up
+
+Tested hardware <hardware>
 glossary
 ```
 
-* {ref}`genindex` — every glossary term and API object
-
 ```{toctree}
-:maxdepth: 1
-:caption: For contributors
+:hidden:
+:caption: Contribute
 
-protocol-sequences
-protocol/frame-layouts
-protocol/signal-matrix
-cross-language-codec
-api
-simulation-and-testing
-mock-unit-guide
-howto-app-lab
-howto-android-phone-lab
-UI-DESIGN-RATIONALE
-building-the-docs
-```
-
-## Reverse-engineering lab notes
-
-The dated RE lab notes — how each protocol fact was established, with captures, decompile
-citations and dead ends — are **evidence, not product documentation**. They are published
-separately from these docs: [Reverse-engineering notes](https://ckeller42.github.io/open-california/business-logic/index.html)
-(also browsable [in the repository](https://github.com/ckeller42/open-california/tree/main/docs/business-logic)).
-
-## Requirement traceability
-
-Requirements are `sphinx-needs` objects written inside the code's docstrings (`.. req::`) and
-linked to the tests that verify them (`.. test:: … :links:`). A link to a requirement that does
-not exist fails the doc build; a requirement without a test builds and shows an empty
-"incoming" column. {doc}`building-the-docs` has the details.
-
-Protocol sequence diagrams ({doc}`protocol-sequences`) are `spec` objects that link to the
-requirement each one depicts, so the table below shows the diagram → requirement → test chain.
-
-```{needtable}
-:types: req, spec, test
-:columns: id, title, status, outgoing, incoming
-:style: table
+For contributors <contributing>
 ```
