@@ -120,3 +120,15 @@ it turns camping mode and the rear USB ports back on once you park (see
 :width: 300
 :alt: The Satellite settings screen — WiFi, camper unit, Restore camping after you park with the Auto camper toggle, Raspberry Pi, screen, firmware, sensors
 ```
+
+The two cards on their own — the auto-camper toggle and the LoRa telemetry switch:
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/satellite-auto-camper.png
+:width: 300
+:alt: Restore camping after you park — the Auto camper toggle
+```
+
+```{image} https://raw.githubusercontent.com/ckeller42/open-california/screenshots/docs/screenshots/satellite-lora.png
+:width: 300
+:alt: LoRa — the telemetry switch for a satellite with a RAK3172 module
+```
